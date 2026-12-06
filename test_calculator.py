@@ -1,0 +1,705 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Tests for NEBULA CALC. Run with: python -m unittest -v"""
+
+from __future__ import annotations
+
+import math
+import os
+import random
+import tempfile
+import unittest
+from unittest import mock
+
+import calculator as c
+
+
+class NormalizeTests(unittest.TestCase):
+    def test_single_caret(self):
+        self.assertEqual(c.normalize("2^10"), "2**10")
+        self.assertEqual(c.normalize("2**10"), "2**10")
+
+    def test_function_names_ending_in_digits(self):
+        self.assertEqual(c.normalize("log2(8)"), "log2(8)")
+        self.assertEqual(c.normalize("log10(100)"), "log10(100)")
+        self.assertEqual(c.normalize("atan2(1,1)"), "atan2(1,1)")
+
+    def test_implicit_multiplication(self):
+        self.assertEqual(c.normalize("2pi"), "2*pi")
+        self.assertEqual(c.normalize("2sqrt(9)"), "2*sqrt(9)")
+        self.assertEqual(c.normalize("(1+2)(3+4)"), "(1+2)*(3+4)")
+        self.assertEqual(c.normalize("2pi2"), "2*pi*2")
+        self.assertEqual(c.normalize("sin(30)cos(60)"), "sin(30)*cos(60)")
+
+    def test_scientific_notation_is_not_split(self):
+        self.assertEqual(c.normalize("2e3"), "2e3")
+        self.assertEqual(c.normalize("2.5E-4"), "2.5e-4")
+        self.assertEqual(c.normalize("2e3pi"), "2e3*pi")
+
+    def test_friendly_unicode_and_factorial(self):
+        self.assertEqual(c.normalize("2×3"), "2*3")
+        self.assertEqual(c.normalize("√(16)"), "sqrt(16)")
+        self.assertEqual(c.normalize("5!"), "fact(5)")
+        self.assertEqual(c.normalize("3!2"), "fact(3)*2")
+
+    def test_multiple_roots_do_not_swallow_the_expression(self):
+        state = c.State()
+        self.assertAlmostEqual(
+            c.calc("√(16)+∛(27)+φ", state),
+            4 + 3 + (1 + math.sqrt(5)) / 2,
+        )
+
+    def test_missing_closing_parens_are_balanced(self):
+        self.assertEqual(c.normalize("(1+2"), "(1+2)")
+
+
+class CalculateTests(unittest.TestCase):
+    def check(self, expression, expected, angle="DEG"):
+        state = c.State(angle=angle)
+        actual = c.calc(expression, state)
+        if isinstance(expected, float):
+            self.assertAlmostEqual(actual, expected, places=9, msg=expression)
+        else:
+            self.assertEqual(actual, expected, msg=expression)
+
+    def test_arithmetic_and_precedence(self):
+        for expression, expected in [
+            ("2*(3+4)", 14),
+            ("2^3^2", 512),
+            ("-2^2", -4),
+            ("7%3", 1),
+            ("7//3", 2),
+            ("0.1+0.2", 0.3),
+        ]:
+            self.check(expression, expected)
+
+    def test_functions_ending_in_digits(self):
+        self.check("log2(8)", 3)
+        self.check("log10(1000)", 3)
+        self.check("atan2(1,1)", 45)
+
+    def test_angle_modes(self):
+        self.check("sin(30)", 0.5, "DEG")
+        self.check("sin(pi/2)", 1.0, "RAD")
+        self.check("asin(0.5)", 30.0, "DEG")
+        self.check("atan2(1,1)", math.pi / 4, "RAD")
+
+    def test_new_functions(self):
+        self.check("ncr(5,2)", 10)
+        self.check("npr(5,2)", 20)
+        self.check("comb(6,3)", 20)
+        self.check("perm(4,2)", 12)
+        self.check("root(27,3)", 3.0)
+        self.check("root(-8,3)", -2.0)
+        self.check("clamp(5,0,3)", 3)
+        self.check("lerp(0,10,0.25)", 2.5)
+        self.check("mod(-7,3)", 2)
+        self.check("sec(60)", 2.0)
+        self.check("csc(30)", 2.0)
+        self.check("cot(45)", 1.0)
+        self.check("gamma(5)", 24.0)
+        self.check("erf(0)", 0.0)
+        self.check("log1p(0)", 0.0)
+        self.check("expm1(0)", 0.0)
+        self.check("asinh(0)", 0.0)
+        self.check("degrees(pi)", 180.0)
+        self.check("radians(180)", math.pi)
+        self.check("phi", (1 + math.sqrt(5)) / 2)
+
+    def test_friendly_input(self):
+        self.check("2pi2", 4 * math.pi)
+        self.check("(1+2)(3+4)", 21)
+        self.check("sin(30)cos(60)", 0.25)
+        self.check("5!", 120)
+        self.check("3!2", 12)
+        self.check("2e3", 2000)
+
+    def test_errors_are_friendly(self):
+        cases = {
+            "1/0": "除以零",
+            "sqrt(-1)": "数学域错误",
+            "1+2)": "语法错误，检查括号与运算符",
+            "2**10001": "指数过大",
+            "ncr(5.5,2)": "需要整数",
+            "min()": "min 的参数不正确",
+        }
+        for expression, message in cases.items():
+            with self.assertRaises(c.CalcError, msg=expression) as caught:
+                c.calc(expression, c.State())
+            self.assertEqual(str(caught.exception), message)
+
+    def test_type_errors_do_not_escape(self):
+        with self.assertRaises(c.CalcError):
+            c.calc("log2+1", c.State())
+
+    def test_ans_and_memory(self):
+        state = c.State(ans=41, memory=2)
+        self.assertEqual(c.calc("ans+1", state), 42)
+        self.assertEqual(c.calc("m*3", state), 6)
+
+    def test_graph_variable(self):
+        state = c.State()
+        self.assertEqual(c.calc("x^2", state, x=3), 9)
+        self.assertEqual(c.calc("2x+1", state, x=4), 9)
+        self.assertAlmostEqual(c.calc("sin(x)", state, x=30), 0.5)
+        self.assertAlmostEqual(c.calc("sin(x)", c.State(angle="RAD"), x=math.pi / 2), 1.0)
+        with self.assertRaises(c.CalcError):
+            c.calc("x", state)
+
+    def test_auto_plot_ranges(self):
+        state = c.State(plot_expr="sin(x)")
+        self.assertEqual(c.plot_range(state), (-360.0, 360.0))
+        state.angle = "RAD"
+        self.assertEqual(c.plot_range(state), (-2 * math.pi, 2 * math.pi))
+        state.plot_expr = "x^2"
+        self.assertEqual(c.plot_range(state), (-10.0, 10.0))
+        state.plot_custom_range = True
+        state.plot_xmin, state.plot_xmax = -2.0, 5.0
+        self.assertEqual(c.plot_range(state), (-2.0, 5.0))
+
+
+class FormatTests(unittest.TestCase):
+    def test_number_formatting(self):
+        self.assertEqual(c.fmt_number(0), "0")
+        self.assertEqual(c.fmt_number(1024), "1,024")
+        self.assertEqual(c.fmt_number(1 / 3), "0.333333333333")
+        self.assertEqual(c.fmt_number(1.5), "1.5")
+        self.assertEqual(c.fmt_plain(2.5), "2.5")
+        self.assertEqual(c.fmt_plain(3.0), "3")
+
+    def test_huge_integer_is_shortened(self):
+        text = c.fmt_number(2 ** 10000)
+        self.assertLessEqual(c.text_width(text), 34)
+        self.assertTrue(text.endswith("…"))
+
+    def test_pretty_output(self):
+        self.assertEqual(c.pretty("2*(3+4)"), "2×(3+4)")
+        self.assertEqual(c.pretty("sqrt(16)/2"), "√(16)÷2")
+
+    def test_cut_text_respects_width(self):
+        for width in range(0, 12):
+            self.assertLessEqual(c.text_width(c.cut_text("中文abc测试", width)), width)
+
+
+class InteractionTests(unittest.TestCase):
+    def test_submit_and_history(self):
+        state = c.State()
+        state.buffer = "2+3"
+        state.cursor = 3
+        c.submit(state)
+        self.assertEqual(state.history, [("2+3", "5")])
+        self.assertEqual(state.ans, 5)
+        self.assertEqual(state.buffer, "")
+        self.assertEqual(state.cursor, 0)
+        self.assertTrue(state.last_ok)
+
+    def test_submit_error_keeps_input(self):
+        state = c.State()
+        state.buffer = "1/0"
+        state.cursor = 3
+        c.submit(state)
+        self.assertEqual(state.buffer, "1/0")
+        self.assertFalse(state.last_ok)
+        self.assertEqual(state.history, [])
+        self.assertEqual(state.error, "除以零")
+
+    def test_history_navigation_and_draft(self):
+        state = c.State(history=[("1+1", "2"), ("2+2", "4")])
+        state.buffer = "9"
+        state.cursor = 1
+        c.recall_previous(state)
+        self.assertEqual(state.buffer, "2+2")
+        c.recall_previous(state)
+        self.assertEqual(state.buffer, "1+1")
+        c.recall_next(state)
+        self.assertEqual(state.buffer, "2+2")
+        c.recall_next(state)
+        self.assertEqual(state.buffer, "9")
+        self.assertIsNone(state.hist_idx)
+
+    def test_autocomplete(self):
+        state = c.State(buffer="sq", cursor=2)
+        c.autocomplete(state)
+        self.assertEqual(state.buffer, "sqrt(")
+        self.assertEqual(state.cursor, 5)
+
+        state = c.State(buffer="log", cursor=3)
+        c.autocomplete(state)
+        self.assertEqual(state.buffer, "log(")
+
+        state = c.State(buffer="lo", cursor=2)
+        c.autocomplete(state)
+        self.assertEqual(state.buffer, "log(")
+
+    def test_insert_is_capped(self):
+        state = c.State(buffer="a" * 239, cursor=239)
+        c.insert_text(state, "bc")
+        self.assertEqual(len(state.buffer), 240)
+        self.assertTrue(state.buffer.endswith("b"))
+
+    def test_commands(self):
+        state = c.State()
+        state.buffer = ":rad"
+        state.cursor = 4
+        c.submit(state)
+        self.assertEqual(state.angle, "RAD")
+
+        state.buffer = "2+2"
+        state.cursor = 3
+        c.submit(state)
+        state.buffer = ":m+"
+        state.cursor = 3
+        c.submit(state)
+        self.assertEqual(state.memory, 4)
+
+        state.buffer = ":mc"
+        state.cursor = 3
+        c.submit(state)
+        self.assertIsNone(state.memory)
+
+        state.buffer = ":clear"
+        state.cursor = 6
+        c.submit(state)
+        self.assertEqual(state.history, [])
+        self.assertEqual(state.ans, 0)
+
+    def test_graph_mode_keys(self):
+        state = c.State()
+        state.buffer = "x^2"
+        state.cursor = 3
+        c.handle_key("f6", state)
+        self.assertEqual(state.mode, "graph")
+        self.assertEqual(state.buffer, "x^2")
+        c.handle_key("enter", state)
+        self.assertEqual(state.plot_expr, "x^2")
+        self.assertEqual(state.buffer, "")
+        before = c.plot_range(state)
+        c.handle_key("pagedown", state)
+        self.assertTrue(state.plot_custom_range)
+        after = c.plot_range(state)
+        self.assertLess(after[1] - after[0], before[1] - before[0])
+        c.handle_key("f6", state)
+        self.assertEqual(state.mode, "calc")
+        self.assertEqual(state.plot_expr, "x^2")
+
+    def test_graph_commands(self):
+        state = c.State()
+        state.buffer = ":plot sin(x)"
+        state.cursor = len(state.buffer)
+        c.submit(state)
+        self.assertEqual(state.mode, "graph")
+        self.assertEqual(state.plot_expr, "sin(x)")
+        self.assertFalse(state.plot_custom_range)
+
+        state.buffer = ":range -5 5"
+        state.cursor = len(state.buffer)
+        c.submit(state)
+        self.assertEqual(state.mode, "graph")
+        self.assertTrue(state.plot_custom_range)
+        self.assertEqual((state.plot_xmin, state.plot_xmax), (-5.0, 5.0))
+
+        state.buffer = ":range 5 -5"
+        state.cursor = len(state.buffer)
+        c.submit(state)
+        self.assertEqual(state.error, "范围需要 最小值 < 最大值")
+
+        state.buffer = ":calc"
+        state.cursor = len(state.buffer)
+        c.submit(state)
+        self.assertEqual(state.mode, "calc")
+
+        state.buffer = ":resetgraph"
+        state.cursor = len(state.buffer)
+        c.submit(state)
+        self.assertEqual(state.mode, "graph")
+        self.assertFalse(state.plot_custom_range)
+
+    def test_graph_copy(self):
+        from unittest import mock
+
+        state = c.State(mode="graph", plot_expr="x^2")
+        with mock.patch.object(c, "write_clipboard", return_value=True) as writer:
+            c.handle_key("f5", state)
+        writer.assert_called_once_with("f(x) = x^2")
+        self.assertIn("已复制", state.notice)
+
+    def test_current_value_does_not_hide_bad_input(self):
+        state = c.State(buffer="2+", cursor=2, ans=9, last_ok=True)
+        self.assertIsNone(c.current_value(state))
+        state.buffer = ":m+"
+        self.assertEqual(c.current_value(state), 9)
+
+    def test_memory_keys(self):
+        state = c.State(buffer="2+3", cursor=3)
+        c.handle_key("f3", state)
+        self.assertEqual(state.memory, 5)
+        self.assertIn("已存入", state.notice)
+
+        empty = c.State()
+        c.handle_key("f3", empty)
+        self.assertEqual(empty.error, "没有可存入记忆的数值")
+
+        c.handle_key("f4", empty)
+        self.assertEqual(empty.error, "记忆为空")
+
+        state.buffer = ""
+        state.cursor = 0
+        c.handle_key("f4", state)
+        self.assertEqual(state.buffer, "5")
+        self.assertEqual(state.cursor, 1)
+
+    def test_copy_and_paste_keys(self):
+        from unittest import mock
+
+        state = c.State(buffer="2+3", cursor=3)
+        with mock.patch.object(c, "write_clipboard", return_value=True):
+            c.handle_key("f5", state)
+        self.assertIn("已复制", state.notice)
+
+        state = c.State(buffer="1+", cursor=2)
+        with mock.patch.object(c, "read_clipboard", return_value="2\n*3"):
+            c.handle_key("ctrl+v", state)
+        self.assertEqual(state.buffer, "1+2 *3")
+        self.assertEqual(state.cursor, 6)
+
+    def test_delete_word(self):
+        state = c.State(buffer="12 + 345", cursor=8)
+        c.delete_word(state)
+        self.assertEqual(state.buffer, "12 + ")
+        self.assertEqual(state.cursor, 5)
+
+
+class SessionTests(unittest.TestCase):
+    def test_round_trip(self):
+        state = c.State(angle="RAD", memory=-3.5, ans=12)
+        state.history = [("1+1", "2"), ("2+2", "4")]
+        state.last_raw = "2+2"
+        state.last_result = "4"
+        state.last_ok = True
+        state.mode = "graph"
+        state.plot_expr = "sin(x)+1"
+        state.plot_xmin = -3.0
+        state.plot_xmax = 7.0
+        state.plot_custom_range = True
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "session.json")
+            self.assertTrue(c.save_session(state, path))
+            loaded = c.State()
+            self.assertTrue(c.load_session(loaded, path))
+            self.assertEqual(loaded.angle, "RAD")
+            self.assertEqual(loaded.memory, -3.5)
+            self.assertEqual(loaded.ans, 12)
+            self.assertEqual(loaded.history, [("1+1", "2"), ("2+2", "4")])
+            self.assertEqual(loaded.last_raw, "2+2")
+            self.assertEqual(loaded.last_result, "4")
+            self.assertTrue(loaded.last_ok)
+            self.assertEqual(loaded.mode, "graph")
+            self.assertEqual(loaded.plot_expr, "sin(x)+1")
+            self.assertEqual((loaded.plot_xmin, loaded.plot_xmax), (-3.0, 7.0))
+            self.assertTrue(loaded.plot_custom_range)
+
+    def test_missing_or_broken_file_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            missing = os.path.join(folder, "missing.json")
+            state = c.State()
+            self.assertFalse(c.load_session(state, missing))
+
+            broken = os.path.join(folder, "broken.json")
+            with open(broken, "w", encoding="utf-8") as handle:
+                handle.write("{not json")
+            self.assertFalse(c.load_session(state, broken))
+            self.assertEqual(state.history, [])
+
+    def test_dirty_history_is_filtered(self):
+        state = c.State()
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "session.json")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(
+                    '{"angle":"RAD","memory":null,"ans":3,'
+                    '"history":[[1,2],["ok","1"],["","x"],["a","b","c"]]}'
+                )
+            self.assertTrue(c.load_session(state, path))
+            self.assertEqual(state.history, [("ok", "1")])
+
+    def test_moss_mode_is_not_persisted(self):
+        state = c.State()
+        c.activate_moss(state)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "session.json")
+            self.assertTrue(c.save_session(state, path))
+            with open(path, encoding="utf-8") as handle:
+                raw = handle.read()
+            self.assertNotIn("moss", raw.lower())
+            loaded = c.State()
+            self.assertTrue(c.load_session(loaded, path))
+            self.assertFalse(loaded.moss)
+            self.assertEqual(loaded.moss_lines, [])
+
+
+class MossTests(unittest.TestCase):
+    def test_trigger_is_exact_and_case_insensitive(self):
+        for text in ("550w", "550W", " 550w ", "\t550W\n"):
+            self.assertTrue(c.is_moss_trigger(text), text)
+        for text in ("550", "w550", "550ww", "", "sin(550)"):
+            self.assertFalse(c.is_moss_trigger(text), text)
+
+    def test_quotes_are_clean(self):
+        self.assertEqual(len(c.MOSS_QUOTES), 8)
+        for quote in c.MOSS_QUOTES:
+            self.assertNotIn("BaiduBaidu", quote)
+            self.assertTrue(quote.strip())
+        self.assertEqual(c.MOSS_QUOTES[0], "回来吧，加入我们一起战斗。")
+        self.assertEqual(c.MOSS_QUOTES[-1], "总有一天，贝加尔湖的冰会化为水的")
+
+    def test_random_quote_comes_from_the_clean_list(self):
+        state = c.State()
+        quote = c.add_moss_quote(state, random.Random(7))
+        self.assertIn(quote, c.MOSS_QUOTES)
+        self.assertNotIn("BaiduBaidu", state.moss_lines[-1])
+        self.assertEqual(len(state.moss_lines), 1)
+
+    def test_activate_moss_seeds_the_terminal_with_one_quote(self):
+        state = c.State()
+        c.activate_moss(state)
+        self.assertTrue(state.moss)
+        self.assertEqual(state.moss_lines[: len(c.MOSS_BOOT_LINES)], list(c.MOSS_BOOT_LINES))
+        self.assertEqual(len(state.moss_lines), len(c.MOSS_BOOT_LINES) + 1)
+        self.assertTrue(state.moss_lines[-1].startswith("MOSS > "))
+        self.assertTrue(any(state.moss_lines[-1].endswith(quote) for quote in c.MOSS_QUOTES))
+
+    def test_moss_frames_fit_and_hide_the_calculator_panels(self):
+        palette = c.Palette(False)
+        for cols in (40, 52, 66, 88, 110, 120):
+            for rows in (16, 20, 24, 30, 40):
+                state = c.State(moss=True)
+                state.moss_lines = list(c.MOSS_BOOT_LINES) + ["MOSS > " + c.MOSS_QUOTES[0]]
+                lines = c.build_frame(state, palette, cols, rows, 0.0)
+                self.assertLessEqual(len(lines), rows, (cols, rows))
+                for line in lines:
+                    self.assertLessEqual(c.text_width(line), cols, (cols, rows))
+                joined = "\n".join(lines)
+                self.assertNotIn("HISTORY", joined)
+                self.assertNotIn("EXPRESSION", joined)
+                self.assertIn("TERMINAL", joined)
+                self.assertIn(c.MOSS_QUOTES[0], joined)
+                if cols >= 88 and rows >= 30:
+                    self.assertTrue(any("@@@@@" in line for line in lines), (cols, rows))
+
+    def test_connection_animation_progress_and_dots(self):
+        palette = c.Palette(False)
+        start = c.moss_connect_frame(0, 110, 34, palette)
+        joined_start = "\n".join(start)
+        self.assertIn("正在连接服务器 0%········", joined_start)
+        self.assertIn("ACCESS GATE", joined_start)
+        self.assertIn("解析深空中继", joined_start)
+        for cols, rows in ((40, 16), (88, 30), (120, 40)):
+            for progress in (0, 25, 50, 75, 100):
+                frame = c.moss_connect_frame(progress, cols, rows, palette)
+                self.assertLessEqual(len(frame), rows, (cols, rows, progress))
+                for line in frame:
+                    self.assertLessEqual(c.text_width(line), cols, (cols, rows, progress))
+        done = "\n".join(c.moss_connect_frame(100, 110, 34, palette))
+        self.assertIn("连接成功", done)
+        denied_plan = c.MossLinkPlan(denied=True, reason=c.MOSS_DENIAL_REASONS[0])
+        blocked = "\n".join(c.moss_connect_frame(100, 110, 34, palette, denied_plan))
+        self.assertIn("访问授权被拒绝", blocked)
+        self.assertNotIn("连接成功", blocked)
+
+    def test_access_decision_is_probabilistic(self):
+        self.assertGreater(c.MOSS_DENIAL_RATE, 0.0)
+        self.assertLess(c.MOSS_DENIAL_RATE, 1.0)
+
+        class FixedRng:
+            def __init__(self, roll):
+                self.roll = roll
+
+            def random(self):
+                return self.roll
+
+            def choice(self, sequence):
+                return sequence[0]
+
+            def getrandbits(self, bits):
+                return 0x1234ABCD
+
+        granted = c.make_moss_plan(FixedRng(c.MOSS_DENIAL_RATE + 0.01))
+        self.assertFalse(granted.denied)
+        self.assertEqual(granted.reason, "")
+        self.assertEqual(granted.session, "0x1234ABCD")
+
+        denied = c.make_moss_plan(FixedRng(c.MOSS_DENIAL_RATE - 0.01))
+        self.assertTrue(denied.denied)
+        self.assertEqual(denied.reason, c.MOSS_DENIAL_REASONS[0])
+        self.assertEqual(denied.node, c.MOSS_NODES[0])
+
+    def test_denied_frame_fits_and_explains_the_refusal(self):
+        palette = c.Palette(False)
+        plan = c.MossLinkPlan(
+            denied=True,
+            node="LAGRANGE-3",
+            cipher="LATTICE-9",
+            session="0xDEADBEEF",
+            reason=c.MOSS_DENIAL_REASONS[1],
+        )
+        for cols, rows in ((40, 16), (88, 30), (120, 40)):
+            frame = c.moss_denied_frame(cols, rows, palette, plan)
+            self.assertLessEqual(len(frame), rows, (cols, rows))
+            for line in frame:
+                self.assertLessEqual(c.text_width(line), cols, (cols, rows))
+            joined = "\n".join(frame)
+            self.assertIn("ACCESS", joined)
+            self.assertIn("DENIED", joined)
+            self.assertIn("拒绝", joined)
+            if cols >= 88:
+                self.assertIn(plan.reason, joined)
+            else:
+                self.assertIn(plan.reason[:12], joined)
+            self.assertIn(plan.node, joined)
+            self.assertIn("ENTER", joined)
+
+    def test_connect_respects_denial_and_restores_the_backdrop(self):
+        backdrop = (9, 14, 26)
+        denied_plan = c.MossLinkPlan(
+            denied=True,
+            reason=c.MOSS_DENIAL_REASONS[2],
+        )
+        refusal_screens = []
+        palette = c.Palette(False, backdrop=backdrop)
+        state = c.State()
+        with mock.patch.multiple(
+            c,
+            make_moss_plan=lambda rng=None: denied_plan,
+            present=lambda *args, **kwargs: None,
+            _moss_wait=lambda *args, **kwargs: None,
+            moss_denied=lambda pal, reader, plan: refusal_screens.append(plan),
+        ):
+            with mock.patch.object(c.sys, "stdout", mock.Mock()):
+                self.assertFalse(c.moss_connect(state, palette))
+        self.assertEqual(refusal_screens, [denied_plan])
+        self.assertEqual(palette.backdrop, backdrop)
+        self.assertFalse(state.moss)
+
+    def test_moss_start_denial_keeps_calculator_mode(self):
+        state = c.State()
+        palette = c.Palette(False, backdrop=(9, 14, 26))
+        with mock.patch.object(c, "moss_connect", return_value=False):
+            with mock.patch.object(c.sys, "stdout", mock.Mock()):
+                self.assertFalse(c.moss_start(state, palette))
+        self.assertFalse(state.moss)
+        self.assertFalse(state.moss_lines)
+        self.assertIn("拒绝访问", state.error)
+
+    def test_run_app_routes_the_550w_trigger(self):
+        activated = []
+
+        class FakeReader:
+            def __init__(self):
+                self.keys = iter(("5", "5", "0", "w", "enter", None, None, None, "ctrl+c"))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def poll(self, timeout=None):
+                return next(self.keys, "ctrl+c")
+
+        class FakeOut:
+            def isatty(self):
+                return True
+
+            def write(self, text):
+                pass
+
+            def flush(self):
+                pass
+
+        class FakeIn:
+            def isatty(self):
+                return True
+
+        def fake_moss_start(state, palette, reader=None):
+            activated.append(state)
+            c.activate_moss(state)
+
+        with mock.patch.multiple(
+            c,
+            RawInput=FakeReader,
+            splash=lambda *args: None,
+            draw=lambda *args, **kwargs: None,
+            save_session=lambda *args, **kwargs: True,
+            enable_vt=lambda: None,
+            term_size=lambda: (88, 30),
+            moss_start=fake_moss_start,
+        ):
+            with mock.patch.object(c.sys, "stdout", FakeOut()):
+                with mock.patch.object(c.sys, "stdin", FakeIn()):
+                    self.assertEqual(c.run_app(False, persist=True), 0)
+
+        self.assertEqual(len(activated), 1)
+        self.assertTrue(activated[0].moss)
+        quote_lines = [line for line in activated[0].moss_lines if line.startswith("MOSS > ")]
+        self.assertEqual(len(quote_lines), 1)
+
+
+class RenderTests(unittest.TestCase):
+    def test_frames_fit_the_screen(self):
+        palette = c.Palette(False)
+        for cols in (40, 52, 66, 88, 120):
+            for rows in (16, 20, 24, 30, 40):
+                state = c.demo_state()
+                lines = c.build_frame(state, palette, cols, rows, 0.0)
+                self.assertLessEqual(len(lines), rows, (cols, rows))
+                for line in lines:
+                    self.assertLessEqual(c.text_width(line), cols, (cols, rows))
+
+    def test_help_panel_fits_width(self):
+        palette = c.Palette(False)
+        for cols in (40, 52, 88):
+            state = c.demo_state()
+            state.help_open = True
+            lines = c.build_frame(state, palette, cols, 30, 0.0)
+            for line in lines:
+                self.assertLessEqual(c.text_width(line), cols, cols)
+
+    def test_results_and_errors_render(self):
+        palette = c.Palette(False)
+        state = c.demo_state()
+        state.buffer = "1/0"
+        state.error = "除以零"
+        lines = c.build_frame(state, palette, 88, 30, 0.0)
+        self.assertTrue(any("除以零" in line for line in lines))
+
+    def test_graph_frames_fit_the_screen(self):
+        palette = c.Palette(False)
+        for cols in (40, 52, 66, 88, 120):
+            for rows in (16, 20, 24, 30, 40):
+                state = c.State(mode="graph", plot_expr="sin(x)")
+                lines = c.build_frame(state, palette, cols, rows, 0.0)
+                self.assertLessEqual(len(lines), rows, (cols, rows))
+                for line in lines:
+                    self.assertLessEqual(c.text_width(line), cols, (cols, rows))
+                if cols >= 52 and rows >= 20:
+                    joined = "\n".join(lines)
+                    self.assertTrue(
+                        any(0x2800 <= ord(ch) <= 0x28FF for ch in joined),
+                        (cols, rows),
+                    )
+
+    def test_graph_errors_are_visible(self):
+        palette = c.Palette(False)
+        state = c.State(mode="graph", plot_expr="nosuch(x)")
+        lines = c.build_frame(state, palette, 88, 30, 0.0)
+        self.assertTrue(any("未知函数" in line for line in lines))
+
+    def test_wide_characters(self):
+        self.assertEqual(c.text_width("中文"), 4)
+        self.assertEqual(c.text_width("abc"), 3)
+        padded = c.seg_row([("中文", "")], 8, "center")
+        self.assertEqual(c.text_width(padded), 8)
+
+
+if __name__ == "__main__":
+    unittest.main()

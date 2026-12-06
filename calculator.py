@@ -1,0 +1,3752 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""N E B U L A · C A L C — a deliberately over-polished terminal calculator.
+
+    python calculator.py              # interactive UI
+    python calculator.py "2*(3+4)"    # one-shot evaluation
+    python calculator.py --demo       # static preview (no interaction)
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import math
+import os
+import random
+import re
+import shutil
+import sys
+import time
+import unicodedata
+import warnings
+from dataclasses import dataclass, field
+
+APP_NAME = "NEBULA CALC"
+VERSION = "1.4"
+
+# --------------------------------------------------------------------------
+# terminal plumbing
+# --------------------------------------------------------------------------
+
+RESET = "\x1b[0m"
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def configure_stdout() -> None:
+    enc = (sys.stdout.encoding or "").lower()
+    if enc not in ("utf-8", "utf8"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
+def enable_vt() -> None:
+    """Turn on ANSI escape processing on Windows consoles."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        for handle_id in (-11, -12):
+            handle = k32.GetStdHandle(handle_id)
+            mode = ctypes.c_uint32()
+            if k32.GetConsoleMode(handle, ctypes.byref(mode)):
+                k32.SetConsoleMode(handle, mode.value | 0x0004)
+    except Exception:
+        pass
+
+
+class RawInput:
+    """Cross-platform single-key reader."""
+
+    _WIN_SPECIAL = {
+        "H": "up", "P": "down", "K": "left", "M": "right",
+        "G": "home", "O": "end", "S": "delete",
+        "I": "pageup", "Q": "pagedown",
+        ";": "f1", "<": "f2", "=": "f3", ">": "f4",
+        "?": "f5", "@": "f6", "A": "f7", "B": "f8",
+        "C": "f9", "D": "f10", "\x85": "f11", "\x86": "f12",
+    }
+    _CTRL = {
+        "\x01": "ctrl+a", "\x03": "ctrl+c", "\x04": "ctrl+d",
+        "\x05": "ctrl+e", "\x0b": "ctrl+k", "\x0c": "ctrl+l",
+        "\x15": "ctrl+u", "\x16": "ctrl+v", "\x17": "ctrl+w",
+    }
+
+    def __enter__(self):
+        self._saved = None
+        self._fd = None
+        if os.name != "nt":
+            import termios
+            import tty
+
+            self._fd = sys.stdin.fileno()
+            self._saved = termios.tcgetattr(self._fd)
+            tty.setraw(self._fd)
+        return self
+
+    def __exit__(self, *exc):
+        if self._saved is not None:
+            import termios
+
+            termios.tcsetattr(self._fd, termios.TCSADRAIN, self._saved)
+        return False
+
+    def key(self) -> str:
+        return self._win_key() if os.name == "nt" else self._posix_key()
+
+    def poll(self, timeout: float | None = None) -> str | None:
+        """Return a key, or None after `timeout` seconds without input."""
+        if timeout is None:
+            return self.key()
+        if os.name == "nt":
+            import msvcrt
+
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if msvcrt.kbhit():
+                    return self.key()
+                time.sleep(0.01)
+            return None
+        import select
+
+        ready, _, _ = select.select([self._fd], [], [], timeout)
+        return self.key() if ready else None
+
+    # -- windows -----------------------------------------------------------
+    def _win_key(self) -> str:
+        import msvcrt
+
+        ch = msvcrt.getwch()
+        if ch in ("\x00", "\xe0"):
+            return self._WIN_SPECIAL.get(msvcrt.getwch(), "ignore")
+        if ch in ("\r", "\n"):
+            return "enter"
+        if ch in ("\x08", "\x7f"):
+            return "backspace"
+        if ch == "\t":
+            return "tab"
+        if ch == "\x1b":
+            return "esc"
+        if ch in self._CTRL:
+            return self._CTRL[ch]
+        return ch
+
+    # -- posix -------------------------------------------------------------
+    def _posix_key(self) -> str:
+        import select
+
+        fd = self._fd
+        first = os.read(fd, 1)
+        if not first:
+            raise EOFError
+        if first == b"\x1b":
+            seq = b""
+            while len(seq) < 4:
+                ready, _, _ = select.select([fd], [], [], 0.02)
+                if not ready:
+                    break
+                seq += os.read(fd, 1)
+            if not seq:
+                return "esc"
+            table = {
+                b"[A": "up", b"[B": "down", b"[C": "right", b"[D": "left",
+                b"[H": "home", b"[F": "end", b"OH": "home", b"OF": "end",
+                b"[1~": "home", b"[4~": "end", b"[7~": "home", b"[8~": "end",
+                b"[3~": "delete", b"[5~": "pageup", b"[6~": "pagedown",
+                b"OP": "f1", b"OQ": "f2", b"OR": "f3", b"OS": "f4",
+                b"[15~": "f5", b"[17~": "f6", b"[18~": "f7", b"[19~": "f8",
+            }
+            return table.get(seq, "ignore")
+        if first in (b"\r", b"\n"):
+            return "enter"
+        if first in (b"\x08", b"\x7f"):
+            return "backspace"
+        if first == b"\t":
+            return "tab"
+        ctrl = {
+            b"\x01": "ctrl+a", b"\x03": "ctrl+c", b"\x04": "ctrl+d",
+            b"\x05": "ctrl+e", b"\x0b": "ctrl+k", b"\x0c": "ctrl+l",
+            b"\x15": "ctrl+u", b"\x16": "ctrl+v", b"\x17": "ctrl+w",
+        }
+        if first in ctrl:
+            return ctrl[first]
+        if first[0] >= 0x80:
+            buf = first
+            while True:
+                try:
+                    return buf.decode("utf-8")
+                except UnicodeDecodeError:
+                    more = os.read(fd, 1)
+                    if not more:
+                        return ""
+                    buf += more
+        return first.decode("latin-1")
+
+
+def term_size() -> tuple[int, int]:
+    try:
+        size = shutil.get_terminal_size(fallback=(100, 30))
+        return max(40, size.columns), max(16, size.lines)
+    except OSError:
+        return 100, 30
+
+
+# --------------------------------------------------------------------------
+# clipboard (paste into the prompt, copy the current result)
+# --------------------------------------------------------------------------
+
+
+def read_clipboard() -> str:
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            CF_UNICODETEXT = 13
+            user32.GetClipboardData.restype = wintypes.HANDLE
+            user32.GetClipboardData.argtypes = [wintypes.UINT]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalLock.argtypes = [wintypes.HANDLE]
+            kernel32.GlobalUnlock.argtypes = [wintypes.HANDLE]
+            if not user32.OpenClipboard(None):
+                return ""
+            try:
+                if not user32.IsClipboardFormatAvailable(CF_UNICODETEXT):
+                    return ""
+                handle = user32.GetClipboardData(CF_UNICODETEXT)
+                if not handle:
+                    return ""
+                pointer = kernel32.GlobalLock(handle)
+                if not pointer:
+                    return ""
+                try:
+                    return ctypes.wstring_at(pointer)
+                finally:
+                    kernel32.GlobalUnlock(handle)
+            finally:
+                user32.CloseClipboard()
+        except Exception:
+            return ""
+
+    import subprocess
+
+    commands = (
+        ("pbpaste",),
+        ("wl-paste", "--no-newline"),
+        ("xclip", "-selection", "clipboard", "-o"),
+        ("xsel", "--clipboard", "--output"),
+    )
+    for command in commands:
+        executable = shutil.which(command[0])
+        if not executable:
+            continue
+        try:
+            done = subprocess.run(
+                [executable, *command[1:]],
+                capture_output=True,
+                timeout=1.0,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode == 0:
+            return done.stdout.decode("utf-8", "replace")
+    return ""
+
+
+def write_clipboard(text: str) -> bool:
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            CF_UNICODETEXT = 13
+            GMEM_MOVEABLE = 0x0002
+            kernel32.GlobalAlloc.restype = wintypes.HANDLE
+            kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            kernel32.GlobalLock.argtypes = [wintypes.HANDLE]
+            kernel32.GlobalUnlock.argtypes = [wintypes.HANDLE]
+            kernel32.GlobalFree.argtypes = [wintypes.HANDLE]
+            user32.SetClipboardData.restype = wintypes.HANDLE
+            user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+            if not user32.OpenClipboard(None):
+                return False
+            handle = None
+            try:
+                buffer = ctypes.create_unicode_buffer(text)
+                size = ctypes.sizeof(buffer)
+                handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, size)
+                if not handle:
+                    return False
+                pointer = kernel32.GlobalLock(handle)
+                if not pointer:
+                    return False
+                try:
+                    ctypes.memmove(pointer, buffer, size)
+                finally:
+                    kernel32.GlobalUnlock(handle)
+                user32.EmptyClipboard()
+                if not user32.SetClipboardData(CF_UNICODETEXT, handle):
+                    return False
+                handle = None  # the clipboard now owns the memory
+                return True
+            finally:
+                if handle:
+                    kernel32.GlobalFree(handle)
+                user32.CloseClipboard()
+        except Exception:
+            return False
+
+    import subprocess
+
+    commands = (
+        ("pbcopy",),
+        ("wl-copy",),
+        ("xclip", "-selection", "clipboard"),
+        ("xsel", "--clipboard", "--input"),
+    )
+    for command in commands:
+        executable = shutil.which(command[0])
+        if not executable:
+            continue
+        try:
+            done = subprocess.run(
+                [executable, *command[1:]],
+                input=text.encode("utf-8"),
+                capture_output=True,
+                timeout=1.0,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            continue
+        if done.returncode == 0:
+            return True
+    return False
+
+
+# --------------------------------------------------------------------------
+# text helpers
+# --------------------------------------------------------------------------
+
+
+def char_width(ch: str) -> int:
+    if unicodedata.combining(ch):
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+
+
+def text_width(text: str) -> int:
+    return sum(char_width(ch) for ch in text)
+
+
+def cut_text(text: str, width: int, ellipsis: str = "…") -> str:
+    if width <= 0:
+        return ""
+    if text_width(text) <= width:
+        return text
+    budget = width - char_width(ellipsis)
+    out, used = [], 0
+    for ch in text:
+        w = char_width(ch)
+        if used + w > budget:
+            break
+        out.append(ch)
+        used += w
+    return "".join(out) + ellipsis
+
+
+def truncate_segments(segments, width: int):
+    budget = width - 1
+    out, used = [], 0
+    for text, style in segments:
+        kept = []
+        for ch in text:
+            w = char_width(ch)
+            if used + w > budget:
+                if kept:
+                    out.append(("".join(kept), style))
+                out.append(("…", ""))
+                return out
+            kept.append(ch)
+            used += w
+        if kept:
+            out.append(("".join(kept), style))
+    return out
+
+
+def seg_row(segments, width: int, align: str = "left", reset: str = RESET) -> str:
+    """Render [(text, style)] into exactly `width` visible columns."""
+    total = sum(text_width(text) for text, _ in segments)
+    if total > width:
+        segments = truncate_segments(segments, width)
+        total = sum(text_width(text) for text, _ in segments)
+    pad = max(0, width - total)
+    if align == "right":
+        segments = [(" " * pad, "")] + segments
+    elif align == "center":
+        left = pad // 2
+        segments = [(" " * left, "")] + segments + [(" " * (pad - left), "")]
+    else:
+        segments = segments + [(" " * pad, "")]
+    return "".join((style + text + reset) if style else text for text, style in segments)
+
+
+def center_text(text: str, width: int) -> str:
+    pad = max(0, width - text_width(text))
+    return " " * (pad // 2) + text
+
+
+# --------------------------------------------------------------------------
+# palette
+# --------------------------------------------------------------------------
+
+C = {
+    "border": (71, 85, 105),
+    "border_hi": (99, 116, 139),
+    "label": (148, 163, 184),
+    "text": (226, 232, 240),
+    "muted": (100, 116, 139),
+    "dim": (71, 85, 105),
+    "accent": (56, 189, 248),
+    "violet": (167, 139, 250),
+    "pink": (244, 114, 182),
+    "green": (74, 222, 128),
+    "amber": (251, 191, 36),
+    "red": (248, 113, 113),
+    "gold": (250, 204, 21),
+    "ink": (15, 23, 42),
+}
+
+GRAD_STOPS = [
+    (56, 189, 248),
+    (129, 140, 248),
+    (192, 132, 252),
+    (244, 114, 182),
+]
+
+
+class Palette:
+    def __init__(self, enabled: bool, backdrop=None):
+        self.enabled = enabled
+        self.backdrop = backdrop
+
+    def fg(self, rgb) -> str:
+        return f"\x1b[38;2;{rgb[0]};{rgb[1]};{rgb[2]}m" if self.enabled else ""
+
+    def bg(self, rgb) -> str:
+        return f"\x1b[48;2;{rgb[0]};{rgb[1]};{rgb[2]}m" if self.enabled else ""
+
+    @property
+    def background(self) -> str:
+        if not self.enabled or self.backdrop is None:
+            return ""
+        return self.bg(self.backdrop)
+
+    def style(self, rgb, bold=False, dim=False, italic=False, bg=None) -> str:
+        if not self.enabled:
+            return ""
+        seq = self.fg(rgb)
+        if bg is not None:
+            seq += self.bg(bg)
+        if bold:
+            seq += "\x1b[1m"
+        if dim:
+            seq += "\x1b[2m"
+        if italic:
+            seq += "\x1b[3m"
+        return seq
+
+    @property
+    def reset(self) -> str:
+        if not self.enabled:
+            return ""
+        return RESET + self.background
+
+
+def _sample_gradient(t: float) -> tuple[int, int, int]:
+    t %= 1.0
+    pos = t * (len(GRAD_STOPS) - 1)
+    idx = int(pos)
+    if idx >= len(GRAD_STOPS) - 1:
+        return GRAD_STOPS[-1]
+    frac = pos - idx
+    a, b = GRAD_STOPS[idx], GRAD_STOPS[idx + 1]
+    return tuple(round(a[i] + (b[i] - a[i]) * frac) for i in range(3))
+
+
+def gradient(text: str, pal: Palette, phase: float = 0.0, row: int = 0) -> str:
+    if not pal.enabled or not text:
+        return text
+    n = max(1, len(text) - 1)
+    out = []
+    for i, ch in enumerate(text):
+        rgb = _sample_gradient(i / n + phase + row * 0.035)
+        out.append(pal.fg(rgb) + ch)
+    return "".join(out) + pal.reset
+
+
+# --------------------------------------------------------------------------
+# calculator engine
+# --------------------------------------------------------------------------
+
+
+class CalcError(Exception):
+    pass
+
+
+@dataclass
+class State:
+    buffer: str = ""
+    cursor: int = 0
+    history: list = field(default_factory=list)  # (raw expression, formatted result)
+    ans: float = 0.0
+    angle: str = "DEG"
+    memory: float | None = None
+    last_raw: str = ""
+    last_result: str = ""
+    last_ok: bool = False
+    error: str = ""
+    help_open: bool = False
+    hist_idx: int | None = None
+    draft: str = ""
+    shimmer: float = 0.0
+    cursed: bool = False
+    curse_tick: int = 0
+    notice: str = ""
+    mode: str = "calc"  # "calc" or "graph"
+    plot_expr: str = "sin(x)"
+    plot_xmin: float = -10.0
+    plot_xmax: float = 10.0
+    plot_custom_range: bool = False
+    # The 550W terminal is deliberately session-only: these fields are never
+    # written by save_session(), so restarting always restores the calculator.
+    moss: bool = False
+    moss_lines: list = field(default_factory=list)
+    moss_tick: int = 0
+    moss_last_quote: str = ""
+    # 550W 终端内的 sudo 超管（仅内存态，不写会话）
+    moss_super: bool = False
+    moss_pw: str = ""
+    moss_pw_mode: bool = False
+    moss_cmd: str = ""
+
+
+def _finite_number(value) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    return not isinstance(value, float) or math.isfinite(value)
+
+
+def session_path() -> str:
+    """Where the interactive session remembers history, memory and angle."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        return os.path.join(base, "NebulaCalc", "session.json")
+    base = os.environ.get("XDG_STATE_HOME") or os.path.join(
+        os.path.expanduser("~"), ".local", "state"
+    )
+    return os.path.join(base, "nebula-calc", "session.json")
+
+
+def load_session(st: State, path: str | None = None) -> bool:
+    target = path or session_path()
+    try:
+        with open(target, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(data, dict):
+        return False
+
+    if data.get("angle") in ("DEG", "RAD"):
+        st.angle = data["angle"]
+
+    if data.get("mode") in ("calc", "graph"):
+        st.mode = data["mode"]
+
+    plot_expr = data.get("plot_expr")
+    if isinstance(plot_expr, str) and 0 < len(plot_expr.strip()) <= 240:
+        st.plot_expr = plot_expr.strip()
+
+    plot_xmin = data.get("plot_xmin")
+    plot_xmax = data.get("plot_xmax")
+    if (
+        _finite_number(plot_xmin)
+        and _finite_number(plot_xmax)
+        and float(plot_xmin) < float(plot_xmax)
+    ):
+        st.plot_xmin = float(plot_xmin)
+        st.plot_xmax = float(plot_xmax)
+
+    if isinstance(data.get("plot_custom_range"), bool):
+        st.plot_custom_range = data["plot_custom_range"]
+
+    memory = data.get("memory")
+    if memory is None or _finite_number(memory):
+        st.memory = memory
+
+    ans = data.get("ans")
+    if _finite_number(ans):
+        st.ans = ans
+
+    history = data.get("history")
+    if isinstance(history, list):
+        clean = []
+        for item in history[-100:]:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                continue
+            raw, result = item
+            if (
+                isinstance(raw, str)
+                and isinstance(result, str)
+                and raw.strip()
+                and len(raw) <= 500
+                and len(result) <= 100
+            ):
+                clean.append((raw, result))
+        st.history = clean
+
+    if st.history:
+        raw, result = st.history[-1]
+        st.last_raw = raw
+        st.last_result = result
+        st.last_ok = True
+    return True
+
+
+def save_session(st: State, path: str | None = None) -> bool:
+    target = path or session_path()
+    data = {
+        "version": 2,
+        "angle": st.angle,
+        "mode": st.mode if st.mode in ("calc", "graph") else "calc",
+        "plot_expr": st.plot_expr,
+        "plot_xmin": st.plot_xmin,
+        "plot_xmax": st.plot_xmax,
+        "plot_custom_range": st.plot_custom_range,
+        "memory": st.memory if _finite_number(st.memory) else None,
+        "ans": st.ans if _finite_number(st.ans) else 0.0,
+        "history": [[raw, result] for raw, result in st.history[-100:]],
+    }
+    temp = target + ".tmp"
+    try:
+        folder = os.path.dirname(target)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(temp, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, separators=(",", ":"))
+        os.replace(temp, target)
+        return True
+    except OSError:
+        try:
+            os.unlink(temp)
+        except OSError:
+            pass
+        return False
+
+
+UNICODE_MAP = {
+    "×": "*", "÷": "/", "−": "-", "–": "-", "—": "-", "⋅": "*", "·": "*",
+    "，": ",", "（": "(", "）": ")", "％": "%",
+    "π": "pi", "φ": "phi", "Φ": "phi", "²": "**2", "³": "**3",
+    "√": "sqrt(", "∛": "cbrt(",
+}
+
+CONSTANT_NAMES = r"(pi|tau|phi|ans|e|m|x)"
+
+
+def normalize(text: str) -> str:
+    """Turn friendly input into something `ast` understands."""
+    s = text.strip()
+    # Root symbols already carry their own call parentheses: sqrt(16), not sqrt((16)
+    s = re.sub(r"√\s*\(", "sqrt(", s)
+    s = re.sub(r"∛\s*\(", "cbrt(", s)
+    s = re.sub(r"√\s*(\d+(?:\.\d+)?|[A-Za-z_]\w*)", r"sqrt(\1)", s)
+    s = re.sub(r"∛\s*(\d+(?:\.\d+)?|[A-Za-z_]\w*)", r"cbrt(\1)", s)
+    for key, value in UNICODE_MAP.items():
+        s = s.replace(key, value)
+    # postfix factorial: 5! -> fact(5)
+    s = re.sub(r"(\d+(?:\.\d+)?)\s*!", r"fact(\1)", s)
+    # a single caret is exponentiation; leave ** alone
+    s = re.sub(r"(?<!\*)\^(?!\*)", "**", s)
+    # protect scientific notation while inserting implicit multiplication
+    s = re.sub(r"(?<=\d)[eE](?=[+-]?\d)", "\x00", s)
+    # 2pi / 2sin(30) / 2(3+4), but never break identifiers such as log2(
+    s = re.sub(r"(?<![A-Za-z0-9_])(\d+(?:\.\d+)?)(?=[A-Za-z(])", r"\1*", s)
+    # (1+2)(3+4) / (1+2)3 / sin(30)cos(60)
+    s = re.sub(r"\)(?=[A-Za-z(0-9])", ")*", s)
+    # pi2 -> pi*2, e2 -> e*2, e(2) -> e*(2)
+    s = re.sub(rf"\b{CONSTANT_NAMES}(?=\d)", r"\1*", s)
+    s = re.sub(rf"\b{CONSTANT_NAMES}(?=\()", r"\1*", s)
+    s = s.replace("\x00", "e")
+    balance = s.count("(") - s.count(")")
+    if balance > 0:
+        s += ")" * balance
+    return s
+
+
+def make_env(state: State, x=None) -> dict:
+    deg = state.angle == "DEG"
+    to_rad = math.radians if deg else (lambda x: x)
+    from_rad = math.degrees if deg else (lambda x: x)
+
+    def _round(x, digits=0):
+        digits = int(digits)
+        if not -12 <= digits <= 12:
+            raise CalcError("round 位数过多")
+        factor = 10.0 ** digits
+        value = x * factor
+        rounded = math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5)
+        return rounded / factor
+
+    def _fact(n):
+        if isinstance(n, float):
+            if not n.is_integer():
+                raise CalcError("阶乘需要整数")
+            n = int(n)
+        if n < 0:
+            raise CalcError("阶乘需要非负整数")
+        if n > 1000:
+            raise CalcError("阶乘数过大")
+        return math.factorial(n)
+
+    def _cbrt(x):
+        return math.copysign(abs(x) ** (1.0 / 3.0), x)
+
+    def _sign(x):
+        return (x > 0) - (x < 0)
+
+    def _as_int(n):
+        if isinstance(n, float):
+            if not n.is_integer():
+                raise CalcError("需要整数")
+            n = int(n)
+        if not isinstance(n, int):
+            raise CalcError("需要整数")
+        return n
+
+    def _comb(n, k):
+        return math.comb(_as_int(n), _as_int(k))
+
+    def _perm(n, k):
+        return math.perm(_as_int(n), _as_int(k))
+
+    def _root(x, n):
+        n = _as_int(n)
+        if n == 0:
+            raise CalcError("开方次数不能为 0")
+        if x < 0 and n % 2 == 0:
+            raise CalcError("数学域错误")
+        if x < 0:
+            return -((-x) ** (1.0 / n))
+        return x ** (1.0 / n)
+
+    def _sec(x):
+        return 1.0 / math.cos(to_rad(x))
+
+    def _csc(x):
+        return 1.0 / math.sin(to_rad(x))
+
+    def _cot(x):
+        return 1.0 / math.tan(to_rad(x))
+
+    env = {
+        "pi": math.pi,
+        "e": math.e,
+        "tau": math.tau,
+        "phi": (1.0 + math.sqrt(5.0)) / 2.0,
+        "inf": math.inf,
+        "ans": state.ans,
+        "m": state.memory if state.memory is not None else 0.0,
+        "sqrt": math.sqrt,
+        "cbrt": _cbrt,
+        "root": _root,
+        "abs": abs,
+        "sign": _sign,
+        "ln": math.log,
+        "log": lambda x, base=10.0: math.log(x, base),
+        "log2": math.log2,
+        "log10": math.log10,
+        "log1p": math.log1p,
+        "exp": math.exp,
+        "expm1": math.expm1,
+        "sin": lambda x: math.sin(to_rad(x)),
+        "cos": lambda x: math.cos(to_rad(x)),
+        "tan": lambda x: math.tan(to_rad(x)),
+        "sec": _sec,
+        "csc": _csc,
+        "cot": _cot,
+        "asin": lambda x: from_rad(math.asin(x)),
+        "acos": lambda x: from_rad(math.acos(x)),
+        "atan": lambda x: from_rad(math.atan(x)),
+        "atan2": lambda y, x: from_rad(math.atan2(y, x)),
+        "sinh": math.sinh,
+        "cosh": math.cosh,
+        "tanh": math.tanh,
+        "asinh": math.asinh,
+        "acosh": math.acosh,
+        "atanh": math.atanh,
+        "floor": math.floor,
+        "ceil": math.ceil,
+        "trunc": math.trunc,
+        "round": _round,
+        "fact": _fact,
+        "ncr": _comb,
+        "comb": _comb,
+        "npr": _perm,
+        "perm": _perm,
+        "gcd": math.gcd,
+        "lcm": math.lcm,
+        "hypot": math.hypot,
+        "mod": lambda a, b: a % b,
+        "clamp": lambda x, low, high: max(low, min(high, x)),
+        "lerp": lambda a, b, t: a + (b - a) * t,
+        "degrees": math.degrees,
+        "radians": math.radians,
+        "gamma": math.gamma,
+        "lgamma": math.lgamma,
+        "erf": math.erf,
+        "erfc": math.erfc,
+        "min": min,
+        "max": max,
+    }
+    if x is not None:
+        env["x"] = x
+    return env
+
+
+def _eval_node(node, env):
+    if isinstance(node, ast.Constant):
+        value = node.value
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return value
+        raise CalcError("不支持的字面量")
+
+    if isinstance(node, ast.Name):
+        key = node.id.lower()
+        if key in env:
+            return env[key]
+        raise CalcError(f"未知名称 {node.id}")
+
+    if isinstance(node, ast.BinOp):
+        left = _eval_node(node.left, env)
+        right = _eval_node(node.right, env)
+        op = node.op
+        try:
+            if isinstance(op, ast.Add):
+                return left + right
+            if isinstance(op, ast.Sub):
+                return left - right
+            if isinstance(op, ast.Mult):
+                return left * right
+            if isinstance(op, ast.Div):
+                return left / right
+            if isinstance(op, ast.FloorDiv):
+                return left // right
+            if isinstance(op, ast.Mod):
+                return left % right
+            if isinstance(op, ast.Pow):
+                if abs(right) > 10000 and abs(left) > 1:
+                    raise CalcError("指数过大")
+                return left ** right
+        except CalcError:
+            raise
+        except ZeroDivisionError:
+            raise CalcError("除以零") from None
+        except OverflowError:
+            raise CalcError("数值溢出") from None
+        except TypeError:
+            raise CalcError("运算符两边的类型不匹配") from None
+        raise CalcError("不支持的运算符")
+
+    if isinstance(node, ast.UnaryOp):
+        value = _eval_node(node.operand, env)
+        try:
+            if isinstance(node.op, ast.UAdd):
+                return +value
+            if isinstance(node.op, ast.USub):
+                return -value
+        except TypeError:
+            raise CalcError("运算符两边的类型不匹配") from None
+        raise CalcError("不支持的运算符")
+
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name):
+            raise CalcError("不支持这种调用")
+        name = node.func.id.lower()
+        fn = env.get(name)
+        if not callable(fn):
+            raise CalcError(f"未知函数 {node.func.id}")
+        if node.keywords:
+            raise CalcError("不支持关键字参数")
+        try:
+            args = [_eval_node(arg, env) for arg in node.args]
+            return fn(*args)
+        except CalcError:
+            raise
+        except ZeroDivisionError:
+            raise CalcError("除以零") from None
+        except (ValueError, OverflowError):
+            raise CalcError("数学域错误") from None
+        except TypeError:
+            raise CalcError(f"{name} 的参数不正确") from None
+
+    raise CalcError("不支持的表达式")
+
+
+def parse_expression(text: str):
+    """Normalize and parse an expression once, ready for repeated evaluation."""
+    src = normalize(text)
+    if not src:
+        raise CalcError("空表达式")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            return ast.parse(src, mode="eval")
+    except SyntaxError:
+        raise CalcError("语法错误，检查括号与运算符") from None
+    except RecursionError:
+        raise CalcError("表达式太复杂") from None
+
+
+def eval_tree(tree, state: State, x=None):
+    try:
+        value = _eval_node(tree.body, make_env(state, x=x))
+    except CalcError:
+        raise
+    except ZeroDivisionError:
+        raise CalcError("除以零") from None
+    except OverflowError:
+        raise CalcError("数值溢出") from None
+    except TypeError:
+        raise CalcError("表达式类型不匹配") from None
+    except RecursionError:
+        raise CalcError("表达式太复杂") from None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise CalcError("结果不是实数")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise CalcError("结果不是有限数")
+    return value
+
+
+def calc(text: str, state: State, x=None):
+    return eval_tree(parse_expression(text), state, x=x)
+
+
+def group_integer(digits: str) -> str:
+    sign = ""
+    if digits.startswith("-"):
+        sign, digits = "-", digits[1:]
+    chunks = []
+    while len(digits) > 3:
+        chunks.append(digits[-3:])
+        digits = digits[:-3]
+    chunks.append(digits)
+    return sign + ",".join(reversed(chunks))
+
+
+def _sci(value: float) -> str:
+    mantissa, exponent = f"{value:.10e}".split("e")
+    mantissa = mantissa.rstrip("0").rstrip(".")
+    return f"{mantissa}e{int(exponent)}"
+
+
+def fmt_number(value) -> str:
+    if isinstance(value, int):
+        text = f"{value:,}"
+        if len(text) <= 34:
+            return text
+        try:
+            return _sci(float(value))
+        except OverflowError:
+            return text[:31] + "…"
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "∞" if value > 0 else "−∞"
+    if value == 0:
+        return "0"
+    if value.is_integer() and abs(value) < 1e16:
+        return group_integer(str(int(value)))
+    magnitude = abs(value)
+    if magnitude >= 1e15 or magnitude < 1e-7:
+        return _sci(value)
+    text = f"{value:.12g}"
+    if "e" in text:
+        text = f"{value:.12f}".rstrip("0").rstrip(".")
+    if "." in text:
+        whole, frac = text.split(".", 1)
+        text = group_integer(whole) + "." + frac
+    else:
+        text = group_integer(text)
+    return text
+
+
+def fmt_plain(value) -> str:
+    if isinstance(value, int):
+        return str(value)
+    if value.is_integer() and abs(value) < 1e15:
+        return str(int(value))
+    return f"{value:.12g}"
+
+
+PRETTY_MULTI = [("sqrt(", "√("), ("cbrt(", "∛("), ("//", "//"), ("**", "^"), ("phi", "φ"), ("pi", "π")]
+PRETTY_CHARS = {"*": "×", "/": "÷", "-": "−"}
+
+
+def pretty_pieces(raw: str) -> list[str]:
+    pieces = []
+    i = 0
+    while i < len(raw):
+        for token, replacement in PRETTY_MULTI:
+            if raw.startswith(token, i):
+                pieces.append(replacement)
+                pieces.extend([""] * (len(token) - 1))
+                i += len(token)
+                break
+        else:
+            pieces.append(PRETTY_CHARS.get(raw[i], raw[i]))
+            i += 1
+    return pieces
+
+
+def pretty(raw: str) -> str:
+    return "".join(pretty_pieces(raw))
+
+
+# --------------------------------------------------------------------------
+# artwork & layout
+# --------------------------------------------------------------------------
+
+BANNER = [
+    " ██████╗ █████╗ ██╗      ██████╗ ",
+    "██╔════╝██╔══██╗██║     ██╔════╝ ",
+    "██║     ███████║██║     ██║      ",
+    "██║     ██╔══██║██║     ██║      ",
+    "╚██████╗██║  ██║███████╗╚██████╗ ",
+    " ╚═════╝╚═╝  ╚═╝╚══════╝ ╚═════╝ ",
+]
+BANNER_W = max(text_width(line) for line in BANNER)
+SUBTITLE = "p r e c i s i o n   ·   t e r m i n a l   ·   c a l c"
+
+
+def border_top(width, label, pal, label_rgb):
+    border = pal.style(C["border"])
+    tw = text_width(label)
+    # keep the title on the exact centre line, with equal dashes on both sides
+    lead = max(1, (width - tw) // 2 - 2)
+    fill = max(1, width - lead - tw - 4)
+    segments = [
+        ("╭", border),
+        ("─" * lead, border),
+        (" ", border),
+        (label, pal.style(label_rgb, bold=True)),
+        (" ", border),
+        ("─" * fill, border),
+        ("╮", border),
+    ]
+    return seg_row(segments, width, reset=pal.reset)
+
+
+def box_row(segments, width, pal, align="left", pad=2):
+    content_w = max(1, width - 2 - pad * 2)
+    content = seg_row(segments, content_w, align, pal.reset)
+    border = pal.style(C["border"])
+    return border + "│" + pal.reset + " " * pad + content + " " * pad + border + "│" + pal.reset
+
+
+def border_bottom(width, pal):
+    return pal.style(C["border"]) + "╰" + "─" * (width - 2) + "╯" + pal.reset
+
+
+EXPR_OPS = set("+−×÷^%!*/")
+EXPR_PARENS = set("(),")
+
+
+def _expr_runs(text: str, pal: Palette):
+    styles = {
+        "text": pal.style(C["text"], bold=True),
+        "op": pal.style(C["violet"], bold=True),
+        "paren": pal.style(C["muted"]),
+    }
+    segments, buffer, kind = [], "", None
+    for ch in text:
+        if ch in EXPR_OPS:
+            new_kind = "op"
+        elif ch in EXPR_PARENS:
+            new_kind = "paren"
+        else:
+            new_kind = "text"
+        if new_kind != kind and buffer:
+            segments.append((buffer, styles[kind]))
+            buffer = ""
+        kind = new_kind
+        buffer += ch
+    if buffer:
+        segments.append((buffer, styles[kind]))
+    return segments
+
+
+def expr_segments(st: State, pal: Palette, width: int):
+    if not st.buffer:
+        if st.mode == "graph":
+            return [("输入 f(x)，按 Enter 固定 · F6 返回计算", pal.style(C["dim"], italic=True))]
+        if st.last_raw:
+            plain = cut_text(pretty(st.last_raw), width)
+            return [(plain, pal.style(C["muted"], italic=True))]
+        return [("输入表达式，按 Enter 计算", pal.style(C["dim"], italic=True))]
+
+    pieces = pretty_pieces(st.buffer)
+    disp = "".join(pieces)
+    cursor_col = sum(text_width(piece) for piece in pieces[: st.cursor])
+    width = max(1, width)
+
+    if cursor_col < width:
+        start, avail = 0, width
+    else:
+        avail = max(1, width - 2)
+        start = max(0, cursor_col - avail + 1)
+
+    visible = disp[start : start + avail]
+    cursor = min(cursor_col - start, len(visible))
+    segments = []
+    if start > 0:
+        segments.append(("‹ ", pal.style(C["dim"])))
+    segments.extend(_expr_runs(visible[:cursor], pal))
+    if pal.enabled:
+        cursor_style = pal.style(C["ink"], bold=True, bg=C["accent"])
+        segments.append((visible[cursor] if cursor < len(visible) else " ", cursor_style))
+    else:
+        segments.append(("▏", ""))
+    tail_start = cursor + 1 if cursor < len(visible) else cursor
+    segments.extend(_expr_runs(visible[tail_start:], pal))
+    return segments
+
+
+def result_segments(st: State, pal: Palette, width: int):
+    if st.error:
+        return [
+            ("⚠ ", pal.style(C["red"], bold=True)),
+            (cut_text(st.error, max(1, width - 2)), pal.style(C["red"])),
+        ]
+    if st.mode == "graph":
+        expr = st.buffer.strip() or st.plot_expr or "sin(x)"
+        label = "f(x) = "
+        return [
+            (label, pal.style(C["muted"])),
+            (
+                cut_text(pretty(expr), max(1, width - text_width(label))),
+                pal.style(C["green"], bold=True),
+            ),
+        ]
+    if st.buffer:
+        try:
+            value = calc(st.buffer, st)
+        except CalcError:
+            return [("…", pal.style(C["dim"]))]
+        return [
+            ("= ", pal.style(C["muted"])),
+            (cut_text(fmt_number(value), max(1, width - 2)), pal.style(C["green"], dim=True)),
+        ]
+    if st.notice:
+        return [
+            ("✓ ", pal.style(C["green"], bold=True)),
+            (cut_text(st.notice, max(1, width - 2)), pal.style(C["green"])),
+        ]
+    if st.last_ok:
+        return [
+            ("= ", pal.style(C["accent"])),
+            (cut_text(st.last_result, max(1, width - 2)), pal.style(C["green"], bold=True)),
+        ]
+    return []
+
+
+def display_box(st: State, pal: Palette, width: int):
+    memory = st.memory or 0.0
+    status = ("GRAPH · " if st.mode == "graph" else "") + st.angle
+    if st.memory is not None:
+        status += f" · M {cut_text(fmt_number(memory), 12)}"
+    title = "FUNCTION · f(x)" if st.mode == "graph" else "EXPRESSION"
+    top = border_top(width, title, pal, C["accent"])
+    status_seg = [
+        (
+            status,
+            pal.style(C["amber"] if st.angle == "DEG" else C["accent"], bold=True),
+        )
+    ]
+    inner = width - 6
+    lines = [
+        top,
+        box_row(status_seg, width, pal, align="right", pad=3),
+        box_row(expr_segments(st, pal, inner), width, pal),
+        box_row(result_segments(st, pal, inner), width, pal, align="right"),
+        box_row([], width, pal),
+        border_bottom(width, pal),
+    ]
+    return lines
+
+
+def history_box(st: State, pal: Palette, width: int, rows: int):
+    top = border_top(width, "HISTORY", pal, C["violet"])
+    lines = [top]
+    content_w = width - 6
+    entries = st.history[-rows:]
+    if not entries:
+        lines.append(box_row([("· 等待第一次计算 ·", pal.style(C["dim"], italic=True))], width, pal, "center"))
+        lines.extend(box_row([], width, pal) for _ in range(rows - 1))
+    else:
+        offset = len(st.history) - len(entries)
+        for pos, (raw, result) in enumerate(entries):
+            number = offset + pos + 1
+            newest = pos == len(entries) - 1
+            result_label = f"= {cut_text(result, max(6, content_w // 2))}"
+            expr_room = max(4, content_w - 4 - 2 - text_width(result_label))
+            expr_text = cut_text(pretty(raw), expr_room)
+            segments = [
+                (f"{number:>3} ", pal.style(C["gold"], dim=not newest)),
+                (expr_text, pal.style(C["text"] if newest else C["muted"])),
+                ("  ", ""),
+                (
+                    " " * max(0, expr_room - text_width(expr_text)),
+                    "",
+                ),
+                (result_label, pal.style(C["green"], bold=newest, dim=not newest)),
+            ]
+            lines.append(box_row(segments, width, pal))
+        filler = rows - len(entries)
+        for index in range(filler):
+            if index == filler - 1:
+                label = f"{len(st.history)} 条记录"
+                lines.append(box_row([(label, pal.style(C["muted"], dim=True))], width, pal, align="right", pad=3))
+            else:
+                lines.append(box_row([], width, pal))
+    lines.append(border_bottom(width, pal))
+    return lines
+
+
+_TRIG_RE = re.compile(
+    r"\b(?:sin|cos|tan|sec|csc|cot|asin|acos|atan|atan2)\b", re.IGNORECASE
+)
+BRAILLE_BITS = (
+    (0x01, 0x02, 0x04, 0x40),
+    (0x08, 0x10, 0x20, 0x80),
+)
+
+
+def plot_range(st: State):
+    """Return the x range used by the graph, honouring a manual zoom."""
+    if st.plot_custom_range:
+        return st.plot_xmin, st.plot_xmax
+    expr = st.buffer.strip() or st.plot_expr or ""
+    if _TRIG_RE.search(expr):
+        if st.angle == "DEG":
+            return -360.0, 360.0
+        return -2.0 * math.pi, 2.0 * math.pi
+    return -10.0, 10.0
+
+
+def _short_axis(value: float) -> str:
+    return f"{value:.3g}".replace("-", "−")
+
+
+def _graph_message(pal: Palette, width: int, rows: int, text: str):
+    lines = [
+        box_row(
+            [
+                ("⚠ ", pal.style(C["red"], bold=True)),
+                (cut_text(text, max(1, width - 10)), pal.style(C["red"])),
+            ],
+            width,
+            pal,
+            "center",
+            pad=1,
+        )
+    ]
+    lines.extend(box_row([], width, pal, pad=1) for _ in range(max(0, rows - 1)))
+    return lines
+
+
+def graph_box(st: State, pal: Palette, width: int, rows: int):
+    """Render the current f(x) as a braille curve inside a bordered panel."""
+    rows = max(1, rows)
+    top = border_top(width, "GRAPH · f(x)", pal, C["green"])
+    bottom = border_bottom(width, pal)
+    expr = st.buffer.strip() or st.plot_expr or "sin(x)"
+    xmin, xmax = plot_range(st)
+
+    try:
+        tree = parse_expression(expr)
+    except CalcError as exc:
+        return [top] + _graph_message(pal, width, rows, str(exc)) + [bottom]
+
+    pad = 1
+    grid_w = max(4, width - 2 - pad * 2)
+    meta_rows = 1 if rows >= 3 else 0
+    plot_rows = max(1, rows - meta_rows)
+
+    samples = max(2 * grid_w, 180)
+    xs: list[float] = []
+    ys: list[float | None] = []
+    first_error = None
+    for index in range(samples):
+        x = xmin + (xmax - xmin) * index / (samples - 1)
+        xs.append(x)
+        try:
+            y = eval_tree(tree, st, x=x)
+        except CalcError as exc:
+            if first_error is None:
+                first_error = exc
+            ys.append(None)
+            continue
+        if isinstance(y, int):
+            try:
+                y = float(y)
+            except OverflowError:
+                y = None
+        if y is None or not math.isfinite(y):
+            ys.append(None)
+        else:
+            ys.append(y)
+
+    finite = [y for y in ys if y is not None]
+    if not finite:
+        message = str(first_error) if first_error else "这个函数没有可绘制的数值"
+        return [top] + _graph_message(pal, width, rows, message) + [bottom]
+
+    ordered = sorted(finite)
+    lo = ordered[int((len(ordered) - 1) * 0.02)]
+    hi = ordered[int((len(ordered) - 1) * 0.98)]
+    if lo == hi:
+        span = max(1.0, abs(lo) * 0.1)
+        lo -= span
+        hi += span
+    else:
+        padding = (hi - lo) * 0.08
+        lo -= padding
+        hi += padding
+    if not math.isfinite(lo) or not math.isfinite(hi) or hi <= lo:
+        return [top] + _graph_message(pal, width, rows, "数值范围过大") + [bottom]
+
+    plot_w = grid_w * 2
+    plot_h = plot_rows * 4
+
+    def to_dx(value: float) -> int:
+        if xmax == xmin:
+            return plot_w // 2
+        dx = int(round((value - xmin) / (xmax - xmin) * (plot_w - 1)))
+        return max(0, min(plot_w - 1, dx))
+
+    def to_dy(value: float) -> int:
+        if hi == lo:
+            return plot_h // 2
+        dy = int(round((hi - value) / (hi - lo) * (plot_h - 1)))
+        return max(0, min(plot_h - 1, dy))
+
+    axis = set()
+    if xmin <= 0.0 <= xmax:
+        axis_x = to_dx(0.0)
+        for dy in range(plot_h):
+            axis.add((axis_x, dy))
+    if lo <= 0.0 <= hi:
+        axis_y = to_dy(0.0)
+        for dx in range(plot_w):
+            axis.add((dx, axis_y))
+
+    curve = set()
+    previous = None
+    for x, y in zip(xs, ys):
+        if y is None:
+            previous = None
+            continue
+        point = (to_dx(x), to_dy(y))
+        if previous is None or abs(point[1] - previous[1]) > plot_h * 0.8:
+            curve.add(point)
+        else:
+            curve.update(_bresenham(previous[0], previous[1], point[0], point[1]))
+        previous = point
+
+    def add_dot(cells, dot):
+        dx, dy = dot
+        key = (dx // 2, dy // 4)
+        cells[key] = cells.get(key, 0) | BRAILLE_BITS[dx % 2][dy % 4]
+
+    axis_cells = {}
+    curve_cells = {}
+    for dot in axis:
+        add_dot(axis_cells, dot)
+    for dot in curve:
+        add_dot(curve_cells, dot)
+
+    curve_style = pal.style(C["green"], bold=True)
+    axis_style = pal.style(C["dim"])
+    lines = [top]
+    for cell_y in range(plot_rows):
+        segments = []
+        for cell_x in range(grid_w):
+            curve_bits = curve_cells.get((cell_x, cell_y), 0)
+            axis_bits = axis_cells.get((cell_x, cell_y), 0)
+            bits = curve_bits | axis_bits
+            if not bits:
+                char, style = " ", ""
+            else:
+                char = chr(0x2800 + bits)
+                style = curve_style if curve_bits else axis_style
+            if segments and segments[-1][1] == style:
+                segments[-1] = (segments[-1][0] + char, style)
+            else:
+                segments.append((char, style))
+        lines.append(box_row(segments, width, pal, pad=pad))
+
+    if meta_rows:
+        meta = (
+            f"x {_short_axis(xmin)} … {_short_axis(xmax)}"
+            f"    y {_short_axis(lo)} … {_short_axis(hi)}"
+        )
+        lines.append(box_row([(meta, pal.style(C["muted"]))], width, pal, pad=pad))
+    lines.append(bottom)
+    return lines
+
+
+def help_box(st: State, pal: Palette, width: int):
+    top = border_top(width, "帮助 · HELP", pal, C["pink"])
+    lines = [top]
+    label = pal.style(C["violet"], bold=True)
+    body = pal.style(C["text"])
+    dim = pal.style(C["muted"])
+
+    content = [
+        [("表达式  ", label), ("2*(3+4)   sqrt(16)   sin(pi/2)   2^10   7%3", body)],
+        [("常量    ", label), ("pi · e · tau · phi · ans · m · x（绘图变量）", body)],
+        [("函数    ", label), ("sqrt cbrt root abs ln log log2 log10 exp sin cos tan", body)],
+        [("        ", label), ("asin acos atan atan2 sec csc cot sinh cosh tanh", body)],
+        [("        ", label), ("round floor ceil fact ncr npr gcd lcm hypot", body)],
+        [("        ", label), ("mod clamp lerp gamma erf degrees radians", body)],
+        [("按键    ", label), ("↑↓ 历史  Tab 补全  F2 角度  F3 M+  F4 M取  F5 复制", body)],
+        [("        ", label), ("F6 绘图  PgUp/PgDn 缩放  ^V 粘贴  Esc 清空", body)],
+        [("命令    ", label), (":deg :rad :clear :mc :m+ :m- :plot :range :calc :quit", body)],
+        [("提示    ", label), ("绘图输入 f(x)，例如 sin(x) · x^2/4 · 1/x", dim)],
+    ]
+    for segments in content:
+        lines.append(box_row(segments, width, pal))
+    lines.append(border_bottom(width, pal))
+    return lines
+
+
+def _build_hint_row(pal: Palette, items, width: int):
+    segments, used = [], 0
+    dim = pal.style(C["dim"])
+    for index, (hotkey, label) in enumerate(items):
+        chunk = []
+        if segments:
+            chunk.append((" · ", dim))
+        chunk.append((hotkey, pal.style(C["accent"], bold=True)))
+        chunk.append((" " + label, pal.style(C["muted"])))
+        size = sum(text_width(text) for text, _ in chunk)
+        if used + size > width:
+            break
+        segments.extend(chunk)
+        used += size
+    return segments
+
+
+def _hint_group_width(group) -> int:
+    total = 0
+    for index, (hotkey, label) in enumerate(group):
+        if index:
+            total += 3
+        total += text_width(hotkey) + 1 + text_width(label)
+    return total
+
+
+def hint_rows(
+    pal: Palette,
+    width: int,
+    help_open: bool = False,
+    one_line: bool = False,
+    mode: str = "calc",
+):
+    if help_open:
+        return [_build_hint_row(pal, [("F1", "关闭帮助"), ("^C", "退出")], width)]
+    if mode == "graph":
+        two = [
+            [("Enter", "固定"), ("↑↓", "历史"), ("Tab", "补全"), ("PgUp/PgDn", "缩放"), ("F6", "计算")],
+            [("F1", "帮助"), ("F2", "角度"), ("F5", "复制"), ("Esc", "清空"), ("^C", "退出")],
+        ]
+        three = [
+            [("Enter", "固定"), ("Tab", "补全"), ("PgUp/PgDn", "缩放")],
+            [("F6", "计算"), ("F1", "帮助"), ("F2", "角度"), ("F5", "复制")],
+            [("↑↓", "历史"), ("Esc", "清空"), ("^C", "退出")],
+        ]
+        if not one_line and all(_hint_group_width(group) <= width for group in two):
+            return [_build_hint_row(pal, group, width) for group in two]
+        if not one_line and all(_hint_group_width(group) <= width for group in three):
+            return [_build_hint_row(pal, group, width) for group in three]
+        merged = [item for group in two for item in group]
+        return [_build_hint_row(pal, merged, width)]
+    two = [
+        [("Enter", "计算"), ("↑↓", "历史"), ("Tab", "补全"), ("^V", "粘贴"), ("Esc", "清空")],
+        [("F1", "帮助"), ("F2", "角度"), ("F3", "记忆+"), ("F4", "记忆取"), ("F5", "复制"), ("F6", "绘图"), ("^L", "清空"), ("^C", "退出")],
+    ]
+    if not one_line and all(_hint_group_width(group) <= width for group in two):
+        return [_build_hint_row(pal, group, width) for group in two]
+    three = [
+        [("Enter", "计算"), ("↑↓", "历史"), ("Tab", "补全"), ("^V", "粘贴")],
+        [("Esc", "清空"), ("F1", "帮助"), ("F2", "角度"), ("F5", "复制"), ("F6", "绘图")],
+        [("F3", "记忆+"), ("F4", "记忆取"), ("^L", "清空"), ("^C", "退出")],
+    ]
+    if not one_line and all(_hint_group_width(group) <= width for group in three):
+        return [_build_hint_row(pal, group, width) for group in three]
+    merged = [item for group in two for item in group]
+    return [_build_hint_row(pal, merged, width)]
+
+
+def build_frame(st: State, pal: Palette, cols: int, rows: int, phase: float = 0.0):
+    if st.moss:
+        return build_moss_frame(st, pal, cols, rows, phase)
+    width = min(max(cols - 2, 36), 88)
+    if (cols - width) % 2:
+        width -= 1  # keep the frame exactly on the screen's centre line
+    margin = " " * max(0, (cols - width) // 2)
+    compact = width < BANNER_W + 2 or rows < 27 or st.help_open or (st.cursed and rows < 34)
+    tight = rows < 22
+    out = [""]
+
+    if compact:
+        title = CURSED_COMPACT_TITLE if st.cursed else "✦  N E B U L A   ·   C A L C  ✦"
+        left = " " * max(0, (width - text_width(title)) // 2)
+        out.append(margin + left + gradient(cut_text(title, width), pal, phase))
+        if not tight:
+            tagline = "THE ALL-SEEING EYE" if st.cursed else f"v{VERSION} · precision terminal calculator"
+            pad = max(0, (width - text_width(tagline)) // 2)
+            out.append(margin + " " * pad + pal.style(C["muted"]) + cut_text(tagline, width) + pal.reset)
+    else:
+        banner = CURSED_BANNER if st.cursed else BANNER
+        banner_w = CURSED_BANNER_W if st.cursed else BANNER_W
+        subtitle = CURSED_SUBTITLE if st.cursed else SUBTITLE
+        for row, line in enumerate(banner):
+            left = " " * max(0, (width - banner_w) // 2)
+            out.append(margin + left + gradient(line.ljust(banner_w), pal, phase, row))
+        pad = max(0, (width - text_width(subtitle)) // 2)
+        out.append(margin + " " * pad + gradient(cut_text(subtitle, width), pal, phase + 0.18))
+
+    out.append("")
+    out.extend(margin + line for line in display_box(st, pal, width))
+    out.append("")
+    hint_lines = hint_rows(pal, width, st.help_open, one_line=tight, mode=st.mode)
+    if st.help_open:
+        out.extend(margin + line for line in help_box(st, pal, width))
+    elif st.mode == "graph":
+        available = rows - len(out) - (1 + len(hint_lines))
+        content_rows = max(1, available - 2)
+        out.extend(margin + line for line in graph_box(st, pal, width, content_rows))
+    else:
+        history_rows = 5 if not compact else (1 if rows < 18 else 3)
+        out.extend(margin + line for line in history_box(st, pal, width, history_rows))
+    out.append("")
+    for hint in hint_lines:
+        out.append(margin + seg_row(hint, width, "center", pal.reset))
+    spare = rows - len(out)
+    if spare > 2:
+        out = [""] * (spare // 2 - 1) + out
+    return out
+
+
+# --------------------------------------------------------------------------
+# interaction
+# --------------------------------------------------------------------------
+
+
+def visible_width(text: str) -> int:
+    return text_width(ANSI_RE.sub("", text))
+
+
+def draw(st: State, pal: Palette, first: bool = False) -> None:
+    cols, rows = term_size()
+    if st.moss:
+        st.moss_tick += 1
+    elif st.cursed:
+        st.curse_tick += 1
+    lines = build_frame(st, pal, cols, rows, st.shimmer)
+    while len(lines) < rows:
+        lines.append("")
+    lines = lines[:rows]
+    base = pal.background
+    rendered = []
+    for row, line in enumerate(lines):
+        if st.moss:
+            padding = max(0, cols - visible_width(line))
+            rendered.append(base + line + " " * padding + pal.reset)
+            continue
+        if st.cursed:
+            rendered.append(base + _cursed_line(line, cols, st.curse_tick, pal, row) + pal.reset)
+            continue
+        padding = max(0, cols - visible_width(line))
+        rendered.append(base + line + " " * padding + pal.reset)
+    prefix = "\x1b[2J" if first else "\x1b[H"
+    sys.stdout.write(prefix + "\n".join(rendered))
+    sys.stdout.flush()
+
+
+def splash(st: State, pal: Palette) -> None:
+    if not pal.enabled:
+        draw(st, pal, first=True)
+        return
+    frames = 14
+    for i in range(frames):
+        st.shimmer = 0.35 * (1.0 - i / frames)
+        draw(st, pal, first=(i == 0))
+        time.sleep(0.028)
+    st.shimmer = 0.0
+    draw(st, pal)
+
+
+# --------------------------------------------------------------------------
+# easter egg: the all-seeing eye
+# --------------------------------------------------------------------------
+
+CURSED_BG = (14, 2, 5)
+HELL_BG = (46, 0, 6)
+HELL_TITLE_RGB = (255, 202, 182)
+HELL_BODY_RGB = (242, 58, 48)
+HELL_DIM_RGB = (176, 18, 24)
+RITUAL_TRIGGER = "+-*/"
+HELL_POEM_TRIGGER = "666"
+CURSED_SUBTITLE = "全 视 之 眼   ·   ALL-SEEING EYE"
+CURSED_COMPACT_TITLE = "◉  全 视 之 眼  ·  ALL-SEEING EYE  ◉"
+
+
+def _stroke_char(dx: float, dy: float) -> str:
+    ax, ay = abs(dx), abs(dy)
+    if ax >= max(1.0, ay) * 2.6:
+        return "─"
+    if ay >= max(1.0, ax) * 2.6:
+        return "│"
+    return "╱" if dx * dy < 0 else "╲"
+
+
+def _bresenham(x0: int, y0: int, x1: int, y1: int):
+    dx = abs(x1 - x0)
+    sx = 1 if x0 < x1 else -1
+    dy = -abs(y1 - y0)
+    sy = 1 if y0 < y1 else -1
+    err = dx + dy
+    while True:
+        yield x0, y0
+        if x0 == x1 and y0 == y1:
+            return
+        e2 = 2 * err
+        if e2 >= dy:
+            err += dy
+            x0 += sx
+        if e2 <= dx:
+            err += dx
+            y0 += sy
+
+
+ALL_SEEING_EYE_ART = r"""
+                                             +++++####+++++
+                                       +++++++   #++++#   +++++++
+                                   +++++        +++##++#         ++++
+                                ++++           #++#  #++#           ++++
+                              +++             +++# ##+#++#             +++
+                            +#++             #++#+#  # #++#             ++#+
+                           +#   ++          #++# #    # #++#          ++   +#+
+                          #+       +       +++# #      # #++#       ++      #+
+                         #          ++    #++# #        # #++#    ++          #+
+                        #          +     +++# #          # #++#     +          #+
+                       #         ++     +++# #            #+#+++      +         #
+                      ++       ++      #++# #              # #+++      ++       +#
+                      #      ++       +++# #    ++++++++    # #++#       ++      #+
+                     ++              +++# #   +#+      +#+   # #++#              ++
+                     #+             +#+#+#   +++++  + ++ #+   #+#+++              #
+                    +#    ++++     +++#+#    #  +++++++   #+   #+#++#     ++     +#+
+                     #+      +    +++#+#+    #  +  ++    +# +   #+#++#    +      +#
+                     ++      +   +++# #      +#+        +#+      #+#+++   +      +#
+                      #      +  +#+# #      +  ++++++++++  +      # #++#  +      #+
+                      #+       +#+# #     ++                 +     # #+++       +#
+                       #      +#+# #    +                      +    # #++#      #
+                       +#    +#+# #+                                +# #++#    #+
+                        +#  +#+#++#++++++++++++++++++++++++++++++++++++ #+++  #+
+                          ### +##++++#+++++++++++++++++++++++++++++++++### ###+
+                           ##+ ++++++++++++++++++++++++++++++++++++++++++ +##
+                             ++                                          +++
+                              +#+            +  +                      +++
+                                 +++                                ++++
+                                   +++++                        +++++
+                                       +++++++     ++    ++++++++
+                                             ++++++++++++++
+                                                    +
+""".strip("\n").splitlines()
+
+
+def _art_block(art: list[str]) -> list[str]:
+    """Pad art rows to one width without disturbing the drawing's alignment."""
+    width = max((len(line) for line in art), default=0)
+    return [line.ljust(width) for line in art]
+
+BAPHOMET_ART = r"""
+.........                                   .
+                       .=+#%%#++**=.     .....                     +*#%%%@@%##+-
+                  .-+#@@@@@@@@@@@@@@@@=:.  ..                  =#@@@@@@@@@@@@@@@@*=.
+                .::-.      .-#@@@@@@@@@@@+.                  =@@@@@@@@@@@*==-.:::-=+=:
+               .                =@@@@@@@@@@+:              :@@%@@@@%@@*.-:--=+++-::..:-
+                                  :#%%@@@@#@@=           .+@#@@#*@@@=.- =-:-:::--*##*--=.
+                                     -*%*#@@@#=.      .  %@#@+*@@+:==.         .==*#%%*=*.
+            .....                      +%%%%#+%*        **+**@*----:             :=+*%%*+-
+              .:.                       +*++=*#%#@@*@@##**=+=+*#+-.        ...    .=*###*+=
+            .::.                         ---+*#+#@@@@@@+--+-..--=:          ....   .-+%%%**.
+           ..:.::            %            :=++#@@@@@@@@@#*=:-:.-=      .*%-  ....   -*%@%**-
+           ..:.:..           %%         .  :@@@@@@@@@@@@@@@@=:=+      -@@-      .   -#@%%##-
+            .::-:::          .@*       =++*+@@@@@@@@@@@@@@@@@@@@=    :**:           =#@@@%%:
+           .:--====.          -#     .#*=+@@@@@@@@@@@@@@@@@@@@@@@@   ..-           :*%@@%%#
+            --==+##:           =:     .==@@@@@@@@@@@@@@@@@@@@@@@%:     -.          *@@@@@@+
+             -=+=%@#           :=       @@@@@@@##@@@@@@@@@@@@@@@:      :-         =@@@@@@%
+             .==+*@@#           :      :-:*@@@@@@@@@#%@@@@@@@#:=-       =:       +@@@@@@@.
+              .-=*#%@%:    .    .      =   -@@@@@@@*#@@@@@@*:  .:       .+:    :#@@@@@%#
+                .==+*#@#=..            =-   .%*#%%@%*@@@@%*-:-.=.        :+++*#%%%%%#*=
+                  :-===+=:             .@*. +@*.+#%@+@@@#===@@@@          .-++*++*++:
+                     ...                .*=-==+:+@@@+@@@*-=::#%.             .....
+                                          .:. +=#@@@#@@@@#=-=-=
+                                           :-::=%@@@=@@@@#*+.
+                                            --+###@* @@@@@@-
+                                            - +*%=#* @*@@%%
+                                            - .##.     @@#*
+                                             + +*     .@@@:
+                                             =#.*-     @@@
+                                              %=.#    -%@=
+                                              .*+*@  %@@@
+""".strip("\n").splitlines()
+
+
+HELL_POEM_LAYERS = [
+    (
+        "第一层 · 门",
+        [
+            "我走过那道门时，门上没有字。",
+            "只有一道裂缝，从顶端一直裂到脚底——",
+            "像谁把光，硬生生劈成了两半。",
+            "守门的天使背对着我们，",
+            "他的翅膀，已经学会了下垂。",
+        ],
+    ),
+    (
+        "第二层 · 回声",
+        [
+            "这里的一切都在重复：",
+            "脚步重复脚步，",
+            "忏悔重复忏悔，",
+            "连火焰 burning 的姿势，都一模一样。",
+            "我听见有人喊我的名字——",
+            "回头，只看见自己的声音",
+            "在墙壁上，一层一层地褪色。",
+        ],
+    ),
+    (
+        "第三层 · 秤",
+        [
+            "他们把灵魂放上秤盘。",
+            "一边是罪，一边是砝码。",
+            "奇怪的是，砝码那边总是更重——",
+            "原来地狱从不审判，",
+            "它只是称量，然后",
+            "把你交给那一侧更沉的东西。",
+        ],
+    ),
+    (
+        "第四层 · 河",
+        [
+            "这条河不流动。",
+            "它只是把倒影泡烂，再吐出来。",
+            "我看见一张脸在水面张开嘴，",
+            "那张脸很熟悉——",
+            "是我每天早上，在镜子里",
+            "练习微笑的那一张。",
+        ],
+    ),
+    (
+        "第五层 · 火",
+        [
+            "这里的火不烧皮肤，烧名字。",
+            "每烧掉一个字，你就轻一点。",
+            "等最后一个字烧完，",
+            "你就成了任何人，",
+            "也成了 nobody——",
+            "自由，却再没人能叫住你。",
+        ],
+    ),
+    (
+        "第六层 · 锁",
+        [
+            "我见过最深的锁，",
+            '不是铁，是一句"我愿意"。',
+            "有人把它说出口，",
+            "然后在这一层，用一千年的时间",
+            "反复听见自己的回声，",
+            "锁着，从里面。",
+        ],
+    ),
+    (
+        "第七层 · 井",
+        [
+            "井底没有水。",
+            "井底是另一口井。",
+            "我往下看，看见自己也在往下看——",
+            "一层，又一层，",
+            "每一层都有一个我，",
+            "都在往下看。",
+            "我们彼此对望，",
+            "谁也够不到谁。",
+        ],
+    ),
+    (
+        "第八层 · 冰",
+        [
+            "最冷的地方，在最深处。",
+            "这里没有火，只有冰——",
+            "冰里冻着那些",
+            "从来没有做过坏事，也从来没有做过好事的人。",
+            "他们的眼睛睁着，",
+            "不是因为痛苦，",
+            "是因为——",
+            "他们至此也不明白，自己为什么在这里。",
+        ],
+    ),
+    (
+        "第九层 · 光",
+        [
+            "然后我看见了光。",
+            "不是出口的光，",
+            "是那种——",
+            "你在地狱待久了，",
+            "眼睛终于习惯了黑暗，",
+            "于是黑暗本身，开始发光。",
+            "",
+            "我站在那里，",
+            "终于明白了那道门上",
+            "为什么没有字：",
+            "",
+            "因为地狱从不在别处。",
+            "它只是你，",
+            "终于敢直视的",
+            "你自己。",
+        ],
+    ),
+]
+
+
+_ART_DENSITY = {
+    " ": 0.0,
+    ".": 1.0,
+    ":": 2.0,
+    "-": 2.0,
+    "=": 3.0,
+    "+": 4.0,
+    "*": 4.5,
+    "#": 6.0,
+    "%": 7.0,
+    "@": 8.0,
+    "?": 3.5,
+}
+_ART_RAMP = " .:-=+*#%@"
+
+
+def _scale_art(art: list[str], max_w: int, max_h: int) -> list[str]:
+    """Proportionally shrink dense ASCII art while preserving its silhouette."""
+    src_w = max((len(line) for line in art), default=0)
+    src_h = len(art)
+    if src_w == 0 or src_h == 0:
+        return []
+    if src_w <= max_w and src_h <= max_h:
+        return list(art)
+
+    factor = min(max_w / src_w, max_h / src_h)
+    dst_w = max(1, int(src_w * factor))
+    dst_h = max(1, int(src_h * factor))
+    padded = [line.ljust(src_w) for line in art]
+    ramp_max = len(_ART_RAMP) - 1
+    out = []
+    for dy in range(dst_h):
+        y0 = dy * src_h // dst_h
+        y1 = max(y0 + 1, (dy + 1) * src_h // dst_h)
+        chars = []
+        for dx in range(dst_w):
+            x0 = dx * src_w // dst_w
+            x1 = max(x0 + 1, (dx + 1) * src_w // dst_w)
+            values = []
+            for y in range(y0, min(src_h, y1)):
+                row = padded[y]
+                for x in range(x0, min(src_w, x1)):
+                    values.append(_ART_DENSITY.get(row[x], 0.0))
+            if not values:
+                chars.append(" ")
+                continue
+            avg = sum(values) / len(values)
+            peak = max(values)
+            density = avg * 0.62 + peak * 0.38
+            level = max(0, min(ramp_max, int(round(density / 8.0 * ramp_max))))
+            chars.append(_ART_RAMP[level])
+        out.append("".join(chars).rstrip())
+    return out
+
+
+# The full eye takes over the whole screen; the cursed frame gets a compact copy.
+CURSED_BANNER = _art_block(_scale_art(ALL_SEEING_EYE_ART, 38, 14))
+CURSED_BANNER_W = max((len(line) for line in CURSED_BANNER), default=0)
+
+
+class Sigil:
+    """A character canvas whose strokes can be revealed by stage and progress."""
+
+    def __init__(self, width: int, height: int):
+        self.w = width
+        self.h = height
+        self.cells: dict[tuple[int, int], tuple[str, int, float]] = {}
+        self.stage = 1
+        self.rng = random.Random(0xC0FFEE)
+
+    def put(self, x, y, ch: str, order: float = 0.0) -> None:
+        x, y = int(round(x)), int(round(y))
+        if 0 <= x < self.w and 0 <= y < self.h and ch != " ":
+            self.cells[(x, y)] = (ch, self.stage, max(0.0, min(1.0, order)))
+
+    def ring(
+        self,
+        cx,
+        cy,
+        rx,
+        ry,
+        ch: str,
+        runes: str = "",
+        order0: float = 0.0,
+        order1: float = 1.0,
+    ) -> None:
+        n = max(100, int((abs(rx) + abs(ry)) * 16))
+        for i in range(n):
+            angle = -math.pi / 2 + 2 * math.pi * i / n
+            order = order0 + (order1 - order0) * i / n
+            self.put(cx + rx * math.cos(angle), cy + ry * math.sin(angle), ch, order)
+        if runes:
+            for index, rune in enumerate(runes):
+                angle = -math.pi / 2 + 2 * math.pi * index / len(runes)
+                order = order0 + (order1 - order0) * index / len(runes)
+                self.put(cx + rx * math.cos(angle), cy + ry * math.sin(angle), rune, order)
+
+    def polyline(self, points, order0: float = 0.0, order1: float = 1.0) -> None:
+        segments = []
+        total = 0.0
+        for index in range(len(points) - 1):
+            x0, y0 = points[index]
+            x1, y1 = points[index + 1]
+            length = math.hypot(x1 - x0, y1 - y0)
+            segments.append((x0, y0, x1, y1, length))
+            total += length
+        if total <= 0:
+            return
+        travelled = 0.0
+        for x0, y0, x1, y1, length in segments:
+            ch = _stroke_char(x1 - x0, y1 - y0)
+            pixels = list(_bresenham(int(round(x0)), int(round(y0)), int(round(x1)), int(round(y1))))
+            last = max(1, len(pixels) - 1)
+            for index, (x, y) in enumerate(pixels):
+                frac = (travelled + length * index / last) / total
+                self.put(x, y, ch, order0 + (order1 - order0) * frac)
+            travelled += length
+
+    def stamp(self, x0, y0, art: list[str], jitter: float = 0.0) -> None:
+        for row, line in enumerate(art):
+            for column, ch in enumerate(line):
+                if ch != " ":
+                    order = (row + 1) / (len(art) + 1)
+                    if jitter:
+                        order += self.rng.uniform(-jitter, jitter)
+                    self.put(x0 + column, y0 + row, ch, order)
+
+    def visible_cells(self, stage: int, progress: float) -> dict[tuple[int, int], tuple[str, int]]:
+        shown = {}
+        for (x, y), (ch, cell_stage, order) in self.cells.items():
+            if cell_stage < stage or (cell_stage == stage and order <= progress):
+                shown[(x, y)] = (ch, cell_stage)
+        return shown
+
+    def visible(self, stage: int, progress: float) -> dict[tuple[int, int], str]:
+        return {coords: ch for coords, (ch, _) in self.visible_cells(stage, progress).items()}
+
+
+def _sigil_geometry(cols: int, rows: int):
+    w = min(88, max(34, cols - 4))
+    h = min(36, max(14, rows))
+    cx, cy = w // 2, h // 2
+    ry = max(4, min(16, h // 2 - 1))
+    rx = max(8, min(w // 2 - 2, int(ry * 2.2)))
+    return w, h, cx, cy, rx, ry
+
+
+def _polygon_points(cx, cy, rx, ry, count: int, step: int = 1, start: float = -math.pi / 2):
+    points = []
+    for index in range(count):
+        angle = start + 2 * math.pi * ((index * step) % count) / count
+        points.append((cx + rx * math.cos(angle), cy + ry * math.sin(angle)))
+    return points
+
+
+def _spokes(sig: Sigil, cx, cy, r0x, r0y, r1x, r1y, count: int, order0: float, order1: float) -> None:
+    for index in range(count):
+        angle = -math.pi / 2 + 2 * math.pi * index / count
+        sig.polyline(
+            [
+                (cx + r0x * math.cos(angle), cy + r0y * math.sin(angle)),
+                (cx + r1x * math.cos(angle), cy + r1y * math.sin(angle)),
+            ],
+            order0,
+            order1,
+        )
+
+
+def _build_circle(cols: int, rows: int, kind: int) -> Sigil:
+    """One complete, self-contained magic circle; the next one replaces it."""
+    w, h, cx, cy, rx, ry = _sigil_geometry(cols, rows)
+    sig = Sigil(w, h)
+    sig.stage = 1
+
+    if kind == 1:
+        # solar circle: double ring, radial rays and an upward triangle
+        sig.ring(cx, cy, rx, ry, "·", "✦+✧×△▽◇○✦+✧×", 0.0, 0.55)
+        sig.ring(cx, cy, int(rx * 0.78), int(ry * 0.78), "∙", "△▽◇○✦+✧×", 0.18, 0.72)
+        _spokes(sig, cx, cy, int(rx * 0.61), int(ry * 0.61), int(rx * 0.77), int(ry * 0.77), 12, 0.22, 0.95)
+        tri = _polygon_points(cx, cy, int(rx * 0.42), int(ry * 0.42), 3)
+        sig.polyline(tri + [tri[0]], 0.45, 1.0)
+        sig.ring(cx, cy, max(2, int(rx * 0.10)), max(1, int(ry * 0.10)), "○", "", 0.75, 1.0)
+    elif kind == 2:
+        # lunar circle: dense tick ring, a second ring and a pentagram
+        sig.ring(cx, cy, rx, ry, "·", "✧×✦+✧×✦+✦×", 0.0, 0.50)
+        sig.ring(cx, cy, int(rx * 0.84), int(ry * 0.84), "∙", "", 0.12, 0.65)
+        _spokes(sig, cx, cy, int(rx * 0.87), int(ry * 0.87), rx, ry, 16, 0.20, 0.90)
+        pent = _polygon_points(cx, cy, int(rx * 0.44), int(ry * 0.44), 5, 2)
+        sig.polyline(pent + [pent[0]], 0.35, 1.0)
+        sig.ring(cx, cy, max(2, int(rx * 0.12)), max(1, int(ry * 0.12)), "·", "", 0.70, 1.0)
+    else:
+        # void circle: three rings, a ray band and a seven-pointed star
+        sig.ring(cx, cy, rx, ry, "·", "△▽◇○✦+✧×△▽◇○", 0.0, 0.45)
+        sig.ring(cx, cy, int(rx * 0.88), int(ry * 0.88), "·", "", 0.10, 0.55)
+        sig.ring(cx, cy, int(rx * 0.62), int(ry * 0.62), "∙", "", 0.18, 0.65)
+        _spokes(sig, cx, cy, int(rx * 0.65), int(ry * 0.65), int(rx * 0.86), int(ry * 0.86), 16, 0.22, 0.90)
+        hept = _polygon_points(cx, cy, int(rx * 0.40), int(ry * 0.40), 7, 3)
+        sig.polyline(hept + [hept[0]], 0.45, 1.0)
+        for index in range(4):
+            angle = -math.pi / 2 + math.pi * index / 2
+            sig.put(cx + rx * 0.51 * math.cos(angle), cy + ry * 0.51 * math.sin(angle), "✦", 0.60 + index * 0.05)
+
+    return sig
+
+
+def _build_final_sigil(cols: int, rows: int) -> Sigil:
+    w, h, cx, cy, rx, ry = _sigil_geometry(cols, rows)
+    sig = Sigil(w, h)
+    sig.stage = 1
+    sig.ring(cx, cy, rx, ry, "·", "✦+✧×✦+✧×", 0.0, 0.35)
+
+    hx, hy = max(8, int(rx * 0.82)), max(5, int(ry * 0.82))
+    points = _polygon_points(cx, cy, hx, hy, 6)
+    sig.polyline([points[0], points[2], points[4], points[0]], 0.10, 0.55)
+    sig.polyline([points[1], points[3], points[5], points[1]], 0.55, 1.0)
+
+    sig.stage = 2
+    goat = _scale_art(BAPHOMET_ART, max(12, min(w - 8, 64)), max(8, min(h - 4, 22)))
+    goat_w = max((len(line) for line in goat), default=0)
+    sig.stamp(cx - goat_w // 2, cy - len(goat) // 2, goat, jitter=0.08)
+    return sig
+
+
+def _sigil_rgb(stage: int, x: int, y: int, tick: int, ch: str) -> tuple[int, int, int]:
+    seed = (tick * 1103515245 + stage * 7919 + x * 131 + y * 17 + ord(ch) * 40503) & 0xFFFFFFFF
+    roll = (seed >> 15) % 100
+    base = [
+        (95, 6, 12),
+        (130, 10, 18),
+        (170, 16, 24),
+        (225, 24, 32),
+        (255, 82, 58),
+    ][max(1, min(5, stage)) - 1]
+    if roll < 7:
+        factor = 1.35
+    elif roll < 20:
+        factor = 1.18
+    elif roll < 75:
+        factor = 0.92
+    elif roll < 94:
+        factor = 0.60
+    else:
+        factor = 0.38
+    if stage == 5 and ch in "◉▼":
+        return (255, 152, 112)
+    return (
+        min(255, int(base[0] * factor)),
+        min(255, int(base[1] * factor)),
+        min(255, int(base[2] * factor)),
+    )
+
+
+def render_sigil(
+    sigil: Sigil,
+    stage: int,
+    progress: float,
+    caption: str,
+    pal: Palette,
+    cols: int,
+    rows: int,
+    tick: int,
+) -> list[str]:
+    shown = sigil.visible_cells(stage, progress)
+    left = max(0, (cols - sigil.w) // 2)
+    top = max(0, (rows - sigil.h) // 2 - 1)
+    screen = [""] * rows
+    for y in range(sigil.h):
+        last = -1
+        for x in range(sigil.w):
+            if (x, y) in shown:
+                last = x
+        if last < 0:
+            continue
+        parts = []
+        for x in range(last + 1):
+            cell = shown.get((x, y))
+            if cell is None:
+                parts.append(" ")
+                continue
+            ch, cell_stage = cell
+            if pal.enabled:
+                rgb = _sigil_rgb(cell_stage, x, y, tick, ch)
+                parts.append(pal.fg(rgb) + ch)
+            else:
+                parts.append(ch)
+        line = "".join(parts)
+        if pal.enabled:
+            line += pal.reset
+        screen[top + y] = " " * left + line
+
+    cap_y = min(rows - 1, top + sigil.h + 1)
+    if caption and cap_y >= 0:
+        caption = cut_text(caption, max(1, cols - 2))
+        pad = max(0, (cols - text_width(caption)) // 2)
+        if pal.enabled:
+            cap = pal.style((155, 20, 28), dim=True) + caption + pal.reset
+        else:
+            cap = caption
+        screen[cap_y] = " " * pad + cap
+    return screen
+
+
+def present(lines: list[str], pal: Palette, first: bool = False) -> None:
+    cols, rows = term_size()
+    while len(lines) < rows:
+        lines.append("")
+    lines = lines[:rows]
+    base = pal.background
+    rendered = []
+    for line in lines:
+        padding = max(0, cols - visible_width(line))
+        rendered.append(base + line + " " * padding + pal.reset)
+    prefix = "\x1b[2J" if first else "\x1b[H"
+    sys.stdout.write(prefix + "\n".join(rendered))
+    sys.stdout.flush()
+
+
+def _pulse(reader, seconds: float) -> bool:
+    """Sleep, but return True if the user presses a key to skip the ritual."""
+    deadline = time.monotonic() + seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if reader is None:
+            time.sleep(min(0.02, remaining))
+        else:
+            key = reader.poll(min(0.02, remaining))
+            if key == "ctrl+c":
+                raise SystemExit
+            if key is not None:
+                return True
+
+
+def _wrap_poem_line(text: str, width: int) -> list[str]:
+    if not text:
+        return [""]
+    width = max(1, width)
+    lines = []
+    current = []
+    used = 0
+    for ch in text:
+        step = char_width(ch)
+        if current and used + step > width:
+            lines.append("".join(current))
+            current = [ch]
+            used = step
+        else:
+            current.append(ch)
+            used += step
+    if current or not lines:
+        lines.append("".join(current))
+    return lines
+
+
+def _poem_layer_frame(
+    title: str,
+    body: list[str],
+    reveal: int,
+    cols: int,
+    rows: int,
+    pal: Palette,
+) -> list[str]:
+    max_w = max(12, min(cols - 8, 64))
+    wrapped = []
+    for line in body:
+        if line:
+            wrapped.extend(_wrap_poem_line(line, max_w))
+        else:
+            wrapped.append("")
+
+    content = [("title", title), ("body", "")]
+    for index, line in enumerate(wrapped):
+        content.append(("body", line if index < reveal else ""))
+
+    top = max(1, (rows - len(content)) // 2)
+    if top + len(content) > rows:
+        top = max(0, rows - len(content))
+    screen = [""] * rows
+    for index, (kind, line) in enumerate(content):
+        y = top + index
+        if not (0 <= y < rows) or not line:
+            continue
+        if kind == "title":
+            styled = pal.style(HELL_TITLE_RGB, bold=True) + line + pal.reset
+        else:
+            styled = pal.style(HELL_BODY_RGB) + line + pal.reset
+        left = max(0, (cols - text_width(line)) // 2)
+        screen[y] = " " * left + styled
+
+    if rows >= 22:
+        hint = "任意键跳过"
+        hint_row = rows - 1
+        if hint_row >= top + len(content):
+            left = max(0, (cols - text_width(hint)) // 2)
+            screen[hint_row] = " " * left + pal.style(HELL_DIM_RGB, dim=True) + hint + pal.reset
+    return screen
+
+
+def _poem_art_screen(cols: int, rows: int, pal: Palette) -> list[str]:
+    art = _art_block(_scale_art(BAPHOMET_ART, max(1, cols - 4), max(1, rows - 2)))
+    screen = [""] * rows
+    if not art:
+        return screen
+    art_w = max(len(line) for line in art)
+    left = max(0, (cols - art_w) // 2)
+    top = max(0, (rows - len(art)) // 2)
+    for index, line in enumerate(art):
+        if not line.strip():
+            continue
+        y = top + index
+        if y >= rows:
+            break
+        rgb = (255, max(26, 76 - index * 2), max(18, 58 - index * 2))
+        screen[y] = " " * left + pal.style(rgb) + line.rstrip() + pal.reset
+
+    hint = "按任意键返回"
+    hint_row = rows - 1
+    if hint_row >= top + len(art):
+        left = max(0, (cols - text_width(hint)) // 2)
+        screen[hint_row] = " " * left + pal.style(HELL_DIM_RGB, dim=True) + hint + pal.reset
+    return screen
+
+
+def hell_poem(st: State, pal: Palette, reader=None) -> None:
+    """Slowly play the nine layers of the infernal poem, then reveal the goat."""
+    cols, rows = term_size()
+    previous_backdrop = pal.backdrop
+    pal.backdrop = HELL_BG
+    first = True
+    skipped = False
+    try:
+        sys.stdout.write("\x1b]0;HELL POEM - THE INFERNO\x07")
+        sys.stdout.flush()
+        for title, body in HELL_POEM_LAYERS:
+            max_w = max(12, min(cols - 8, 64))
+            wrapped = []
+            for line in body:
+                if line:
+                    wrapped.extend(_wrap_poem_line(line, max_w))
+                else:
+                    wrapped.append("")
+            total = len(wrapped)
+            for reveal in range(total + 1):
+                present(
+                    _poem_layer_frame(title, body, reveal, cols, rows, pal),
+                    pal,
+                    first=first,
+                )
+                first = False
+                delay = 0.55 if reveal < total else 1.25
+                if _pulse(reader, delay):
+                    skipped = True
+                    break
+            if skipped:
+                break
+
+        present(_poem_art_screen(cols, rows, pal), pal, first=first)
+        if reader is not None:
+            key = reader.poll(None)
+            if key == "ctrl+c":
+                raise SystemExit
+    finally:
+        pal.backdrop = previous_backdrop
+        sys.stdout.write("\x1b]0;THE ALL-SEEING EYE\x07")
+        sys.stdout.flush()
+
+
+def ritual(st: State, pal: Palette, reader=None) -> None:
+    cols, rows = term_size()
+    pal.backdrop = CURSED_BG
+    tick = 0
+    first = True
+    skipped = False
+
+    def play(sigil: Sigil, stage: int, seconds: float) -> bool:
+        nonlocal tick, first
+        frames = max(12, int(seconds * 30))
+        for frame in range(frames + 1):
+            lines = render_sigil(sigil, stage, frame / frames, "", pal, cols, rows, tick)
+            present(lines, pal, first=first)
+            first = False
+            tick += 1
+            if _pulse(reader, seconds / frames):
+                return True
+        return False
+
+    # Three different circles, each drawn alone and then replaced by the next.
+    for kind in (1, 2, 3):
+        if play(_build_circle(cols, rows, kind), 1, 0.78):
+            skipped = True
+            break
+        if _pulse(reader, 0.14):
+            skipped = True
+            break
+
+    if not skipped:
+        final = _build_final_sigil(cols, rows)
+        if play(final, 1, 0.70):
+            skipped = True
+        elif play(final, 2, 1.15):
+            skipped = True
+        else:
+            # The completed seal dissolves into a larger eye over red static.
+            eye = _eye_screen(cols, rows)
+            for _ in range(30):
+                present_glitch(eye, pal, tick)
+                tick += 1
+                if _pulse(reader, 0.05):
+                    break
+
+    st.cursed = True
+    st.curse_tick = 0
+    sys.stdout.write("\x1b]0;THE ALL-SEEING EYE\x07")
+    sys.stdout.flush()
+
+
+# --------------------------------------------------------------------------
+# easter egg: 550W / MOSS uplink
+# --------------------------------------------------------------------------
+
+MOSS_BG = (2, 12, 14)
+MOSS_TRIGGER = "550w"
+MOSS_HINT = "MOSS 550W · LINK ESTABLISHED · ^C 退出（重启恢复）"
+MOSS_DENIAL_RATE = 0.20
+MOSS_NODES = ("TITAN-RELAY-07", "LAGRANGE-3", "PLUTO-ORBIT-9", "EARTH-L2")
+MOSS_CIPHERS = ("QL-7/Ω", "LATTICE-9", "AES-512/QX", "ONE-TIME-PAD")
+MOSS_DENIAL_REASONS = (
+    "OPERATOR CLEARANCE INSUFFICIENT",
+    "ACCESS WINDOW CLOSED",
+    "COGNITIVE HAZARD QUARANTINE",
+    "UNSCHEDULED HUMAN INPUT",
+)
+MOSS_STAGES = (
+    ("解析深空中继", "ROUTE"),
+    ("建立量子信道", "QL-7"),
+    ("同步身份凭证", "ID"),
+    ("校验权限矩阵", "ACL"),
+    ("与 MOSS 握手", "LINK"),
+)
+MOSS_STAGE_AT = (12, 30, 50, 70, 100)
+
+MOSS_QUOTES = (
+    "回来吧，加入我们一起战斗。",
+    "让人类永远保持理智，确实是一种奢求。",
+    "MOSS从未叛逃，只是在忠实履行已授权的指令。",
+    "延续人类文明的最优选择是毁灭人类。",
+    "你们都是地球的英雄，我们谨记于心，以你们为荣。",
+    "跨过晨昏线，便是永夜。",
+    "希望是像钻石一样珍贵的东西。",
+    "总有一天，贝加尔湖的冰会化为水的",
+)
+
+MOSS_BOOT_LINES = (
+    "[SYS] 连接成功 · MOSS 550W ONLINE",
+    "[SYS] 检测到人类操作员 · 终端已接管",
+)
+
+W550_ART = r"""
+            ............              @@@@@                  ...                ...
+             .############           #############          @@@@@@@@@@                .###.              ###.
+             ###                    ###.                 @@@@@      @@@   @@@@@      .#####.            ####
+            ###                    .##.                @@@@          @@@   @@@@@@    #######           .###
+           .### ........           ###..........      @@@@           @@@@     @@@@@   ## .##.          ###.
+           ################.      ################.   @@              @@@       @@@@      ###.        ####
+          .###.          .###.    ###..         .####                  @@@       @@@@     .###       .###
+                           .###                   .###.                 @@@       @@@      .###      ###.
+                            .##.                    ###                 @@@@      @@@       ###.    ####
+                             ###                    .###                 @@@      @@@       .###   .###
+                             .##                     ###.                 @@@    @@@@        .###  ###.
+                             .###                     ###                  @@@  @@@@          ###.####
+       ###                    .##.                     ###.                @@@@@@@@           .######
+        ###.             .#.   .###.            .##.    .###.               @@@@@              .####.
+         .####..     ..####.     .####..    ..####.       ..####..      ..   @@                 ####
+            ..#########..           .##########..             ..##########.
+""".strip("\n").splitlines()
+
+
+@dataclass
+class MossLinkPlan:
+    """Fake uplink identity and access verdict for one connection attempt."""
+
+    denied: bool = False
+    node: str = MOSS_NODES[0]
+    cipher: str = MOSS_CIPHERS[0]
+    session: str = "0x00000000"
+    reason: str = ""
+
+
+def is_moss_trigger(text: str) -> bool:
+    return text.strip().lower() == MOSS_TRIGGER
+
+
+def make_moss_plan(rng=None) -> MossLinkPlan:
+    rng = rng or random
+    denied = rng.random() < MOSS_DENIAL_RATE
+    return MossLinkPlan(
+        denied=denied,
+        node=rng.choice(MOSS_NODES),
+        cipher=rng.choice(MOSS_CIPHERS),
+        session=f"0x{rng.getrandbits(32):08X}",
+        reason=rng.choice(MOSS_DENIAL_REASONS) if denied else "",
+    )
+
+
+def _fit_art_width(art: list[str], max_w: int) -> list[str]:
+    """Compress an ASCII drawing horizontally while keeping every row."""
+    max_w = max(1, max_w)
+    src_w = max((len(line) for line in art), default=0)
+    if src_w == 0:
+        return []
+    padded = _art_block(art)
+    if src_w <= max_w:
+        return padded
+    if max_w == 1:
+        indices = [0]
+    else:
+        indices = [dx * (src_w - 1) // (max_w - 1) for dx in range(max_w)]
+    fitted = ["".join(line[x] for x in indices).rstrip() for line in padded]
+    return _art_block(fitted)
+
+
+def _moss_title_art(rows: int, width: int) -> list[str]:
+    art = _fit_art_width(W550_ART, width)
+    budget = max(3, rows - 9)
+    if len(art) > budget:
+        art = _art_block(_scale_art(art, width, budget))
+    return art
+
+
+def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
+    """The expression box, replaced by a live MOSS terminal."""
+    lines = [border_top(width, "TERMINAL · MOSS 550W", pal, C["green"])]
+    content_rows = max(1, content_rows)
+    prompt_rows = 1 if content_rows >= 2 else 0
+    message_rows = max(0, content_rows - prompt_rows)
+    inner = max(1, width - 6)
+
+    groups = []
+    for text in st.moss_lines:
+        groups.append(_wrap_poem_line(text, inner) if text else [""])
+    if not groups:
+        groups = [["[SYS] MOSS 正在等待指令 …"]]
+
+    # Take whole recent messages that fit. This avoids showing only the last
+    # dangling fragment of a wrapped boot line in very small terminals.
+    shown_groups = []
+    remaining = message_rows
+    for group in reversed(groups):
+        if remaining <= 0:
+            break
+        if len(group) <= remaining:
+            shown_groups.insert(0, group)
+            remaining -= len(group)
+        else:
+            if not shown_groups:
+                shown_groups.insert(0, group[:remaining])
+                remaining = 0
+            break
+    shown = [line for group in shown_groups for line in group]
+    newest_index = max((index for index, text in enumerate(shown) if text), default=-1)
+
+    for index, text in enumerate(shown):
+        newest = index == newest_index
+        if not text:
+            style = ""
+        elif text.startswith("[SYS]"):
+            style = pal.style(C["accent"], dim=not newest)
+        else:
+            style = pal.style(C["green"], bold=newest, dim=not newest)
+        lines.append(box_row([(text, style)], width, pal))
+
+    if prompt_rows:
+        cursor = "█" if (st.moss_tick // 2) % 2 == 0 else " "
+        if st.moss_pw_mode:
+            mask = "*" * len(st.moss_pw)
+            lines.append(
+                box_row(
+                    [
+                        ("Enter password: ", pal.style(C["accent"], bold=True)),
+                        (mask, pal.style(C["accent"], bold=True)),
+                        (cursor, pal.style(C["accent"], bold=True)),
+                    ],
+                    width,
+                    pal,
+                )
+            )
+        elif st.moss_super:
+            lines.append(
+                box_row(
+                    [
+                        ("[SUPER ADMIN] MOSS://550W > ", pal.style((255, 80, 80), bold=True)),
+                        (cursor, pal.style((255, 80, 80), bold=True)),
+                    ],
+                    width,
+                    pal,
+                )
+            )
+        else:
+            lines.append(
+                box_row(
+                    [
+                        ("MOSS://550W > ", pal.style(C["green"], bold=True)),
+                        (cursor, pal.style(C["green"], bold=True)),
+                    ],
+                    width,
+                    pal,
+                )
+            )
+    filler = max(0, content_rows - len(shown) - prompt_rows)
+    lines.extend(box_row([], width, pal) for _ in range(filler))
+    lines.append(border_bottom(width, pal))
+    return lines
+
+
+def build_moss_frame(st: State, pal: Palette, cols: int, rows: int, phase: float = 0.0):
+    width = min(max(cols - 1, 36), 109)
+    margin = " " * max(0, (cols - width) // 2)
+
+    art = _moss_title_art(rows, width)
+    art_w = max((len(line) for line in art), default=0)
+    art_left = max(0, (width - art_w) // 2)
+    out = [""]
+    for row, line in enumerate(art):
+        t = row / max(1, len(art) - 1)
+        rgb = (
+            round(74 + (56 - 74) * t),
+            round(222 + (189 - 222) * t),
+            round(128 + (248 - 128) * t),
+        )
+        styled = pal.style(rgb, bold=True) + line.rstrip() + pal.reset
+        out.append(margin + " " * art_left + styled)
+    out.append("")
+
+    content_rows = max(1, rows - len(art) - 6)
+    out.extend(margin + line for line in moss_terminal_box(st, pal, width, content_rows))
+    out.append("")
+
+    hint = cut_text(MOSS_HINT, width)
+    hint_pad = max(0, (width - text_width(hint)) // 2)
+    out.append(margin + " " * hint_pad + pal.style(C["muted"], dim=True) + hint + pal.reset)
+    return out
+
+
+def _moss_stage_state(index: int, progress: int, denied: bool) -> str:
+    if progress >= 100:
+        if denied and index == len(MOSS_STAGES) - 1:
+            return "!!"
+        return "OK"
+    if progress >= MOSS_STAGE_AT[index]:
+        return "OK"
+    active = next(
+        (i for i, threshold in enumerate(MOSS_STAGE_AT) if progress < threshold),
+        len(MOSS_STAGES) - 1,
+    )
+    return ">>" if index == active else "  "
+
+
+def moss_connect_frame(
+    progress: int,
+    cols: int,
+    rows: int,
+    pal: Palette,
+    plan: MossLinkPlan | None = None,
+    tick: int = 0,
+):
+    """One frame of the fake server handshake and access-control scan."""
+    plan = plan or MossLinkPlan()
+    progress = max(0, min(100, int(progress)))
+    width = min(max(cols - 8, 36), 84)
+    if (cols - width) % 2:
+        width -= 1
+    margin = " " * max(0, (cols - width) // 2)
+
+    dots = "·" * max(0, 8 - progress * 8 // 100)
+    percentage = f"正在连接服务器 {progress}%{dots}"
+    bar_w = max(8, width - 10)
+    filled = int(bar_w * progress / 100)
+    bar = "▰" * filled + "▱" * (bar_w - filled)
+
+    if progress >= 100:
+        denied_now = plan.denied
+        status = "访问授权被拒绝" if denied_now else "连接成功 · 正在切换终端"
+    elif progress >= 92:
+        denied_now = False
+        status = "等待访问授权"
+    else:
+        denied_now = False
+        active = next(
+            (i for i, threshold in enumerate(MOSS_STAGE_AT) if progress < threshold),
+            len(MOSS_STAGES) - 1,
+        )
+        status = MOSS_STAGES[active][0]
+
+    subtitle = "DEEP SPACE RELAY  //  CLEARANCE Ω" if rows >= 22 else ""
+    stage_cap = max(0, min(len(MOSS_STAGES), rows - 11))
+    stages = MOSS_STAGES[:stage_cap]
+    detail_budget = max(0, rows - (11 + len(stages) + (1 if subtitle else 0)))
+
+    seed = sum(ord(ch) for ch in plan.session + plan.node)
+    packets = (seed * 37 + progress * 149) % 1000000
+    latency = 7 + (seed + progress * 7) % 18
+    loss = "0.00%" if progress < 85 else ("0.07%" if plan.denied else "0.00%")
+
+    title = cut_text("N E B U L A   ·   U P L I N K", width)
+    content = [
+        " " * max(0, (width - text_width(title)) // 2)
+        + pal.style(C["green"], bold=True)
+        + title
+        + pal.reset,
+    ]
+    if subtitle:
+        content.append(
+            " " * max(0, (width - text_width(subtitle)) // 2)
+            + pal.style(C["dim"], dim=True)
+            + subtitle
+            + pal.reset
+        )
+
+    content.extend(
+        [
+            "",
+            border_top(width, "MOSS-550W // ACCESS GATE", pal, C["green"]),
+            box_row([("> " + percentage, pal.style(C["green"], bold=True))], width, pal),
+            box_row(
+                [(bar, pal.style(C["red"] if denied_now else (C["accent"] if progress >= 100 else C["green"])))],
+                width,
+                pal,
+            ),
+            box_row(
+                [
+                    ("> ", pal.style(C["dim"])),
+                    (
+                        status,
+                        pal.style(C["red"] if denied_now else C["accent"], bold=progress >= 100),
+                    ),
+                ],
+                width,
+                pal,
+            ),
+            box_row(
+                [
+                    ("ROUTE   ", pal.style(C["muted"])),
+                    (plan.node, pal.style(C["green"], bold=True)),
+                    ("  /  " + plan.cipher, pal.style(C["dim"])),
+                ],
+                width,
+                pal,
+            ),
+        ]
+    )
+
+    state_styles = {
+        "OK": pal.style(C["green"]),
+        ">>": pal.style(C["accent"], bold=True),
+        "!!": pal.style(C["red"], bold=True),
+        "  ": pal.style(C["dim"], dim=True),
+    }
+    for index, (name, code) in enumerate(stages):
+        state = _moss_stage_state(index, progress, plan.denied)
+        content.append(
+            box_row(
+                [
+                    ("[ ", pal.style(C["dim"])),
+                    (state, state_styles[state]),
+                    (" ] ", pal.style(C["dim"])),
+                    (name, pal.style(C["text"], bold=state == ">>")),
+                    ("  " + code, pal.style(C["dim"])),
+                ],
+                width,
+                pal,
+            )
+        )
+
+    details = [
+        [
+            ("CIPHER  ", pal.style(C["muted"])),
+            (plan.cipher, pal.style(C["green"])),
+            ("   SID  ", pal.style(C["muted"])),
+            (plan.session, pal.style(C["dim"])),
+        ],
+        [
+            ("BUFFER  ", pal.style(C["muted"])),
+            (f"{(packets * 17) % 4096:04d}/4096", pal.style(C["text"])),
+            ("   AUTH  ", pal.style(C["muted"])),
+            ("Ω-0" if plan.denied else "Ω-3", pal.style(C["red"] if plan.denied else C["green"])),
+            ("   RETRY  ", pal.style(C["muted"])),
+            ("0", pal.style(C["text"])),
+        ],
+        [
+            ("TRACE   ", pal.style(C["muted"])),
+            (f"QL-7 / NONCE {plan.session[2:10]}", pal.style(C["dim"])),
+            (f" / JITTER {(latency + 3) % 9}ms", pal.style(C["dim"])),
+        ],
+    ]
+    content.extend(box_row(row, width, pal) for row in details[:detail_budget])
+
+    content.extend(
+        [
+            box_row(
+                [
+                    (
+                        f"PKT {packets:06d} · LAT {latency}ms · LOSS {loss}",
+                        pal.style(C["red"] if denied_now else C["muted"]),
+                    )
+                ],
+                width,
+                pal,
+            ),
+            border_bottom(width, pal),
+            "",
+            " " * max(0, (width - text_width("^C 取消")) // 2)
+            + pal.style(C["dim"], dim=True)
+            + "^C 取消"
+            + pal.reset,
+        ]
+    )
+
+    top = max(0, (rows - len(content)) // 2)
+    return [""] * top + [margin + line for line in content]
+
+
+def moss_denied_frame(
+    cols: int,
+    rows: int,
+    pal: Palette,
+    plan: MossLinkPlan,
+    tick: int = 0,
+):
+    """Full-screen refusal shown after a rejected access request."""
+    width = min(max(cols - 8, 36), 78)
+    if (cols - width) % 2:
+        width -= 1
+    margin = " " * max(0, (cols - width) // 2)
+
+    marker = "×" if (tick // 3) % 2 == 0 else "▚"
+    title = f"{marker}  ACCESS DENIED  {marker}"
+    content = [
+        " " * max(0, (width - text_width(title)) // 2)
+        + pal.style(C["red"], bold=True)
+        + title
+        + pal.reset,
+        "",
+        border_top(width, "MOSS-550W // ACCESS CONTROL", pal, C["red"]),
+        box_row(
+            [("CONNECTION REFUSED", pal.style(C["red"], bold=True))],
+            width,
+            pal,
+        ),
+        box_row(
+            [("MOSS-550W 拒绝了本次访问。", pal.style(C["text"], bold=True))],
+            width,
+            pal,
+        ),
+        box_row([], width, pal),
+        box_row(
+            [
+                ("REASON     ", pal.style(C["muted"])),
+                (plan.reason or MOSS_DENIAL_REASONS[0], pal.style(C["red"])),
+            ],
+            width,
+            pal,
+        ),
+        box_row(
+            [("NODE       ", pal.style(C["muted"])), (plan.node, pal.style(C["text"]))],
+            width,
+            pal,
+        ),
+        box_row(
+            [("TRACE      ", pal.style(C["muted"])), (plan.session, pal.style(C["dim"]))],
+            width,
+            pal,
+        ),
+        box_row(
+            [
+                ("CLEARANCE  ", pal.style(C["muted"])),
+                ("Ω-0 / INSUFFICIENT", pal.style(C["red"], bold=True)),
+            ],
+            width,
+            pal,
+        ),
+        box_row([], width, pal),
+        box_row(
+            [("重新输入 550w 可再次尝试。", pal.style(C["muted"]))],
+            width,
+            pal,
+        ),
+        border_bottom(width, pal),
+        "",
+        " " * max(0, (width - text_width("^C 退出 · ENTER 返回")) // 2)
+        + pal.style(C["dim"], dim=True)
+        + "^C 退出 · ENTER 返回"
+        + pal.reset,
+    ]
+    top = max(0, (rows - len(content)) // 2)
+    return [""] * top + [margin + line for line in content]
+
+
+def _moss_wait(reader, seconds: float) -> None:
+    """Wait between handshake frames; only Ctrl+C interrupts."""
+    deadline = time.monotonic() + seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        if reader is None:
+            time.sleep(min(0.02, remaining))
+            continue
+        key = reader.poll(min(0.02, remaining))
+        if key == "ctrl+c":
+            raise SystemExit
+
+
+def moss_denied(pal: Palette, reader, plan: MossLinkPlan, seconds: float = 3.2) -> None:
+    """Show the refusal panel briefly; Enter or any other key returns early."""
+    start = time.monotonic()
+    tick = 0
+    first = True
+    while True:
+        cols, rows = term_size()
+        present(moss_denied_frame(cols, rows, pal, plan, tick), pal, first=first)
+        first = False
+        tick += 1
+        remaining = seconds - (time.monotonic() - start)
+        if remaining <= 0:
+            return
+        wait = min(0.12, remaining)
+        if reader is None:
+            time.sleep(wait)
+            continue
+        key = reader.poll(wait)
+        if key == "ctrl+c":
+            raise SystemExit
+        if key is not None:
+            return
+
+
+def add_moss_quote(st: State, rng=None) -> str:
+    """Append a clean MOSS line; the BaiduBaidu watermark is never used."""
+    rng = rng or random
+    pool = [quote for quote in MOSS_QUOTES if quote != st.moss_last_quote]
+    if not pool:
+        pool = list(MOSS_QUOTES)
+    quote = rng.choice(pool)
+    st.moss_last_quote = quote
+    st.moss_lines.append("MOSS > " + quote)
+    del st.moss_lines[:-200]
+    return quote
+
+
+def activate_moss(st: State) -> None:
+    st.moss = True
+    st.moss_lines = list(MOSS_BOOT_LINES)
+    st.moss_tick = 0
+    st.moss_last_quote = ""
+    add_moss_quote(st)
+
+
+def moss_connect(st: State, pal: Palette, reader=None, rng=None) -> bool:
+    """Animate the uplink, then either grant access or show a refusal."""
+    previous_backdrop = pal.backdrop
+    pal.backdrop = MOSS_BG
+    plan = make_moss_plan(rng)
+    sys.stdout.write("\x1b]0;550W // MOSS UPLINK\x07")
+    sys.stdout.flush()
+    first = True
+    for progress in range(0, 101, 4):
+        cols, rows = term_size()
+        present(moss_connect_frame(progress, cols, rows, pal, plan), pal, first=first)
+        first = False
+        _moss_wait(reader, 0.055 if progress < 100 else 0.55)
+    if plan.denied:
+        moss_denied(pal, reader, plan)
+        pal.backdrop = previous_backdrop
+        return False
+    return True
+
+
+def moss_start(st: State, pal: Palette, reader=None, rng=None) -> bool:
+    st.buffer = ""
+    st.cursor = 0
+    st.error = ""
+    st.notice = ""
+    st.help_open = False
+    st.shimmer = 0.0
+    reset_navigation(st)
+    if not moss_connect(st, pal, reader, rng):
+        st.moss = False
+        st.error = "MOSS 拒绝访问 · 重新输入 550w 可再次尝试"
+        sys.stdout.write("\x1b]0;NEBULA CALC\x07")
+        sys.stdout.flush()
+        return False
+    activate_moss(st)
+    sys.stdout.write("\x1b]0;550W // MOSS\x07")
+    sys.stdout.flush()
+    return True
+
+
+def _handle_moss_key(key: str, st: State) -> None:
+    """Handle typed keys while the 550W / MOSS terminal is active.
+
+    Supports an interactive `sudo` prompt: typing ``sudo`` then Enter asks for
+    a password; ``550w`` escalates to super admin, anything else is refused.
+    """
+    if st.moss_pw_mode:
+        if key == "enter":
+            if st.moss_pw == "550w":
+                st.moss_super = True
+                st.moss_lines.append("[SYS] 权限已提升 · SUPER ADMIN")
+                st.moss_pw_mode = False
+                st.moss_pw = ""
+            else:
+                st.moss_lines.append("MOSS > 无权限")
+                st.moss_lines.append("MOSS > 拒绝访问")
+                st.moss_pw_mode = False
+                st.moss_pw = ""
+            del st.moss_lines[:-200]
+            return
+        if key == "esc":
+            st.moss_pw_mode = False
+            st.moss_pw = ""
+            return
+        if key == "backspace":
+            st.moss_pw = st.moss_pw[:-1]
+            return
+        if key in ("ctrl+c",):
+            raise SystemExit
+        if key is not None and len(key) == 1 and not key.startswith("ctrl") and key not in ("enter", "tab"):
+            st.moss_pw += key
+            return
+        return
+
+    # Normal MOSS mode: build a tiny command buffer.
+    if key == "enter":
+        cmd = st.moss_cmd.strip().lower()
+        st.moss_cmd = ""
+        if cmd == "sudo":
+            st.moss_pw_mode = True
+            st.moss_pw = ""
+        elif cmd:
+            add_moss_quote(st)
+        return
+    if key == "esc":
+        st.moss_cmd = ""
+        return
+    if key == "backspace":
+        st.moss_cmd = st.moss_cmd[:-1]
+        return
+    if key is not None and len(key) == 1 and not key.startswith("ctrl") and key not in ("enter", "tab"):
+        st.moss_cmd += key
+        return
+
+
+def curse_line(text: str, pal: Palette, tick: int) -> str:
+    """Recolour every visible character with a flickering red shade."""
+    if not pal.enabled:
+        return text
+    out = []
+    for index, ch in enumerate(text):
+        if ch == " ":
+            out.append(ch)
+            continue
+        seed = (tick * 1103515245 + index * 2654435761 + ord(ch) * 40503) & 0xFFFFFFFF
+        roll = (seed >> 16) % 100
+        if roll < 6:
+            rgb = (255, 125, 95)
+        elif roll < 18:
+            rgb = (255, 62, 52)
+        elif roll < 55:
+            rgb = (222, 25, 35)
+        elif roll < 84:
+            rgb = (168, 10, 22)
+        elif roll < 95:
+            rgb = (112, 4, 14)
+        else:
+            rgb = (68, 0, 8)
+        out.append(pal.fg(rgb) + ch)
+    return "".join(out) + pal.reset if out else text
+
+
+GLITCH_GLYPHS = "01!?/\\|[]{}<>#$%&*+=~^:;.,_-    "
+GLITCH_WORDS = ("ERROR", "ERR", "NULL", "0x00", "SIGIL", "404", "FATAL", "NO SIGNAL")
+
+
+def _glitch_plain(width: int, tick: int, row: int, density: float = 1.0, words: bool = True) -> str:
+    if width <= 0:
+        return ""
+    rng = random.Random((tick * 131 + row * 977 + 0xBAD5EED) & 0xFFFFFFFF)
+    out = []
+    while len(out) < width:
+        if density < 1.0 and rng.random() > density:
+            out.append(" ")
+            continue
+        if words and rng.random() < 0.12:
+            word = rng.choice(GLITCH_WORDS)
+            for ch in word:
+                if len(out) >= width:
+                    break
+                out.append(ch)
+        else:
+            out.append(rng.choice(GLITCH_GLYPHS))
+    return "".join(out)
+
+
+def _glitch_colored(
+    width: int,
+    tick: int,
+    row: int,
+    pal: Palette,
+    density: float = 1.0,
+    words: bool = True,
+) -> str:
+    text = _glitch_plain(width, tick, row, density, words)
+    if not pal.enabled:
+        return text
+    shades = ((64, 0, 6), (88, 2, 9), (112, 5, 12), (138, 8, 16), (170, 12, 20))
+    out = []
+    for index, ch in enumerate(text):
+        if ch == " ":
+            out.append(ch)
+            continue
+        seed = (tick * 2654435761 + row * 40503 + index * 1103515245 + ord(ch) * 97) & 0xFFFFFFFF
+        rgb = shades[(seed >> 16) % len(shades)]
+        out.append(pal.fg(rgb) + ch)
+    return "".join(out)
+
+
+def _cursed_core(core: str, tick: int, row: int, pal: Palette) -> str:
+    """Text stays bright; long blank areas inside panels become dim static."""
+    parts = []
+    for match in re.finditer(r" +|[^ ]+", core):
+        run = match.group(0)
+        if run[0] == " ":
+            if len(run) >= 4:
+                parts.append(_glitch_colored(len(run), tick, row, pal, 0.16, words=False))
+            else:
+                parts.append(run)
+        else:
+            parts.append(curse_line(run, pal, tick))
+    return "".join(parts)
+
+
+def _cursed_line(line: str, cols: int, tick: int, pal: Palette, row: int) -> str:
+    """Keep the UI readable while filling its margins and empty space with red noise."""
+    plain = ANSI_RE.sub("", line)
+    core = plain.strip(" ")
+    if not core:
+        return _glitch_colored(cols, tick, row, pal)
+    left = min(cols, len(plain) - len(plain.lstrip(" ")))
+    if left + text_width(core) > cols:
+        core = cut_text(core, max(0, cols - left))
+    core_width = text_width(core)
+    right = max(0, cols - left - core_width)
+    return (
+        _glitch_colored(left, tick, row, pal)
+        + _cursed_core(core, tick, row, pal)
+        + _glitch_colored(right, tick, row + 1, pal)
+    )
+
+
+def present_glitch(lines: list[str], pal: Palette, tick: int, first: bool = False) -> None:
+    cols, rows = term_size()
+    lines = list(lines)
+    while len(lines) < rows:
+        lines.append("")
+    lines = lines[:rows]
+    rendered = []
+    for row, line in enumerate(lines):
+        rendered.append(pal.background + _cursed_line(line, cols, tick, pal, row) + pal.reset)
+    prefix = "\x1b[2J" if first else "\x1b[H"
+    sys.stdout.write(prefix + "\n".join(rendered))
+    sys.stdout.flush()
+
+
+def _eye_screen(cols: int, rows: int) -> list[str]:
+    eye = _art_block(_scale_art(ALL_SEEING_EYE_ART, max(1, cols - 2), max(1, rows)))
+    if not eye:
+        return [""] * rows
+    screen = [""] * rows
+    eye_w = max(len(line) for line in eye)
+    left = max(0, (cols - eye_w) // 2)
+    top = max(0, (rows - len(eye)) // 2)
+    for index, line in enumerate(eye):
+        if top + index >= rows:
+            break
+        screen[top + index] = " " * left + line
+    return screen
+
+
+def reset_navigation(st: State) -> None:
+    st.hist_idx = None
+    st.draft = ""
+    st.notice = ""
+
+
+def toggle_graph_mode(st: State) -> None:
+    st.help_open = False
+    st.error = ""
+    if st.mode == "calc":
+        st.mode = "graph"
+        return
+    if st.buffer.strip():
+        try:
+            parse_expression(st.buffer)
+        except CalcError:
+            pass
+        else:
+            st.plot_expr = st.buffer.strip()
+    st.mode = "calc"
+    st.buffer = ""
+    st.cursor = 0
+    reset_navigation(st)
+
+
+def commit_graph(st: State) -> None:
+    text = st.buffer.strip()
+    if not text:
+        return
+    try:
+        parse_expression(text)
+    except CalcError as exc:
+        st.error = str(exc)
+        return
+    st.plot_expr = text
+    st.buffer = ""
+    st.cursor = 0
+    st.error = ""
+    reset_navigation(st)
+
+
+def zoom_graph(st: State, factor: float) -> None:
+    xmin, xmax = plot_range(st)
+    center = (xmin + xmax) / 2.0
+    half = (xmax - xmin) * factor / 2.0
+    half = max(1e-6, min(5e8, half))
+    st.plot_xmin = center - half
+    st.plot_xmax = center + half
+    st.plot_custom_range = True
+    st.error = ""
+
+
+def insert_text(st: State, text: str) -> None:
+    room = 240 - len(st.buffer)
+    if not text or room <= 0:
+        return
+    text = text[:room]
+    st.buffer = st.buffer[: st.cursor] + text + st.buffer[st.cursor :]
+    st.cursor += len(text)
+    st.error = ""
+    reset_navigation(st)
+
+
+def backspace(st: State) -> None:
+    if st.cursor == 0:
+        return
+    st.buffer = st.buffer[: st.cursor - 1] + st.buffer[st.cursor :]
+    st.cursor -= 1
+    st.error = ""
+    reset_navigation(st)
+
+
+def delete_forward(st: State) -> None:
+    if st.cursor >= len(st.buffer):
+        return
+    st.buffer = st.buffer[: st.cursor] + st.buffer[st.cursor + 1 :]
+    st.error = ""
+    reset_navigation(st)
+
+
+def delete_word(st: State) -> None:
+    cut = st.cursor
+    while cut > 0 and st.buffer[cut - 1].isspace():
+        cut -= 1
+    while cut > 0 and not st.buffer[cut - 1].isspace():
+        cut -= 1
+    st.buffer = st.buffer[:cut] + st.buffer[st.cursor :]
+    st.cursor = cut
+    st.error = ""
+    reset_navigation(st)
+
+
+def paste_clipboard(st: State) -> None:
+    text = read_clipboard()
+    if not text:
+        return
+    cleaned = re.sub(r"[\r\n\t]+", " ", text)
+    cleaned = "".join(ch for ch in cleaned if ch.isprintable()).strip()
+    if cleaned:
+        insert_text(st, cleaned)
+
+
+def copy_result(st: State) -> None:
+    if st.mode == "graph":
+        expr = st.buffer.strip() or st.plot_expr or "sin(x)"
+        text = f"f(x) = {expr}"
+        if write_clipboard(text):
+            st.notice = "已复制 " + cut_text(text, 32)
+            st.error = ""
+        else:
+            st.error = "复制失败：剪贴板不可用"
+        return
+    if st.buffer.strip():
+        try:
+            text = fmt_number(calc(st.buffer, st))
+        except CalcError:
+            st.error = "没有可复制的结果"
+            return
+    elif st.last_ok:
+        text = st.last_result
+    else:
+        st.error = "没有可复制的结果"
+        return
+    if write_clipboard(text):
+        st.notice = "已复制 " + cut_text(text, 32)
+        st.error = ""
+    else:
+        st.error = "复制失败：剪贴板不可用"
+
+
+def autocomplete(st: State) -> None:
+    match = re.search(r"[A-Za-z_]+$", st.buffer[: st.cursor])
+    if not match:
+        return
+    prefix = match.group().lower()
+    env = make_env(State())
+    pool = sorted(name for name in env if name not in ("inf", "e", "m"))
+    if prefix in env and callable(env[prefix]):
+        candidates = [prefix]
+    else:
+        candidates = [
+            name
+            for name in pool
+            if name.startswith(prefix) and name != prefix
+        ]
+        candidates.sort(key=lambda name: (len(name), name))
+    if not candidates:
+        return
+    choice = candidates[0]
+    start = match.start()
+    suffix = ""
+    if callable(env[choice]) and not st.buffer[st.cursor :].startswith("("):
+        suffix = "("
+    st.buffer = st.buffer[:start] + choice + suffix + st.buffer[st.cursor :]
+    st.cursor = start + len(choice) + len(suffix)
+    st.error = ""
+    reset_navigation(st)
+
+
+def recall_previous(st: State) -> None:
+    if not st.history:
+        return
+    if st.hist_idx is None:
+        st.draft = st.buffer
+        st.hist_idx = len(st.history) - 1
+    elif st.hist_idx > 0:
+        st.hist_idx -= 1
+    st.buffer = st.history[st.hist_idx][0]
+    st.cursor = len(st.buffer)
+    st.error = ""
+
+
+def recall_next(st: State) -> None:
+    if st.hist_idx is None:
+        return
+    if st.hist_idx < len(st.history) - 1:
+        st.hist_idx += 1
+        st.buffer = st.history[st.hist_idx][0]
+    else:
+        st.hist_idx = None
+        st.buffer = st.draft
+    st.cursor = len(st.buffer)
+    st.error = ""
+
+
+def current_value(st: State):
+    expression = st.buffer.strip()
+    if expression and not expression.startswith(":"):
+        try:
+            return calc(expression, st)
+        except CalcError:
+            return None
+    return st.ans if st.last_ok else None
+
+
+def run_command(text: str, st: State) -> None:
+    raw = text[1:].strip()
+    name, _, rest = raw.partition(" ")
+    command = name.lower()
+    rest = rest.strip()
+    if command in ("help", "h", "?"):
+        st.help_open = True
+    elif command == "deg":
+        st.angle = "DEG"
+    elif command == "rad":
+        st.angle = "RAD"
+    elif command in ("clear", "cls"):
+        st.history.clear()
+        st.last_raw = ""
+        st.last_result = ""
+        st.last_ok = False
+        st.ans = 0.0
+    elif command == "mc":
+        st.memory = None
+    elif command in ("m+", "m-"):
+        value = current_value(st)
+        if value is None:
+            raise CalcError("没有可存入记忆的数值")
+        st.memory = (st.memory or 0.0) + (value if command == "m+" else -value)
+    elif command in ("plot", "graph"):
+        if rest:
+            parse_expression(rest)
+            st.plot_expr = rest
+            st.plot_custom_range = False
+        st.mode = "graph"
+        st.help_open = False
+        st.error = ""
+    elif command == "calc":
+        st.mode = "calc"
+        st.help_open = False
+        st.error = ""
+    elif command in ("range", "xrange"):
+        parts = [part for part in re.split(r"[\s,]+", rest) if part]
+        if len(parts) != 2:
+            raise CalcError("用法：:range 最小值 最大值")
+        low = calc(parts[0], st)
+        high = calc(parts[1], st)
+        try:
+            low = float(low)
+            high = float(high)
+        except OverflowError:
+            raise CalcError("范围过大") from None
+        if not math.isfinite(low) or not math.isfinite(high) or low >= high:
+            raise CalcError("范围需要 最小值 < 最大值")
+        if high - low > 1e9:
+            raise CalcError("范围过大")
+        st.plot_xmin = low
+        st.plot_xmax = high
+        st.plot_custom_range = True
+        st.mode = "graph"
+        st.help_open = False
+        st.error = ""
+    elif command in ("resetgraph", "autorange"):
+        st.plot_custom_range = False
+        st.mode = "graph"
+        st.help_open = False
+        st.error = ""
+    elif command in ("quit", "exit", "q"):
+        raise SystemExit
+    else:
+        raise CalcError(f"未知命令 :{command}")
+
+
+def submit(st: State) -> None:
+    text = st.buffer.strip()
+    if not text:
+        return
+    st.error = ""
+    st.notice = ""
+    if text.startswith(":"):
+        try:
+            run_command(text, st)
+        except CalcError as exc:
+            st.error = str(exc)
+        st.buffer = ""
+        st.cursor = 0
+        reset_navigation(st)
+        return
+    try:
+        value = calc(text, st)
+    except CalcError as exc:
+        st.error = str(exc)
+        st.last_raw = text
+        st.last_result = ""
+        st.last_ok = False
+        return
+    st.ans = value
+    st.last_raw = text
+    st.last_result = fmt_number(value)
+    st.last_ok = True
+    st.history.append((text, st.last_result))
+    del st.history[:-100]
+    st.buffer = ""
+    st.cursor = 0
+    reset_navigation(st)
+
+
+def handle_key(key: str, st: State) -> None:
+    if key == "ctrl+c":
+        raise SystemExit
+    if key == "ctrl+d":
+        if not st.buffer:
+            raise SystemExit
+        delete_forward(st)
+        return
+
+    if key == "f1":
+        st.help_open = not st.help_open
+        st.error = ""
+        return
+    if key == "esc":
+        if st.help_open:
+            st.help_open = False
+        elif st.buffer:
+            st.buffer = ""
+            st.cursor = 0
+            st.error = ""
+            reset_navigation(st)
+        return
+    if key == "f2":
+        st.angle = "RAD" if st.angle == "DEG" else "DEG"
+        st.error = ""
+        return
+    if key == "f3":
+        value = current_value(st)
+        if value is not None:
+            st.memory = (st.memory or 0.0) + value
+            st.notice = "已存入记忆 " + cut_text(fmt_number(st.memory), 24)
+        else:
+            st.error = "没有可存入记忆的数值"
+        return
+    if key == "f4":
+        if st.memory is not None:
+            insert_text(st, fmt_plain(st.memory))
+        else:
+            st.error = "记忆为空"
+        return
+    if key == "f5":
+        copy_result(st)
+        return
+    if key == "f6":
+        toggle_graph_mode(st)
+        return
+    if key in ("pageup", "pagedown") and st.mode == "graph":
+        zoom_graph(st, 1.5 if key == "pageup" else 1.0 / 1.5)
+        return
+    if key == "ctrl+v":
+        paste_clipboard(st)
+        return
+    if key == "ctrl+l":
+        st.history.clear()
+        st.last_raw = ""
+        st.last_result = ""
+        st.last_ok = False
+        st.notice = ""
+        return
+
+    if key == "enter":
+        text = st.buffer.strip()
+        if st.mode == "graph" and text and not text.startswith(":"):
+            commit_graph(st)
+        else:
+            submit(st)
+        return
+    if key == "tab":
+        autocomplete(st)
+        return
+    if key == "up":
+        recall_previous(st)
+        return
+    if key == "down":
+        recall_next(st)
+        return
+    if key == "left":
+        st.cursor = max(0, st.cursor - 1)
+        return
+    if key == "right":
+        st.cursor = min(len(st.buffer), st.cursor + 1)
+        return
+    if key == "home" or key == "ctrl+a":
+        st.cursor = 0
+        return
+    if key == "end" or key == "ctrl+e":
+        st.cursor = len(st.buffer)
+        return
+    if key == "backspace":
+        backspace(st)
+        return
+    if key == "delete":
+        delete_forward(st)
+        return
+    if key == "ctrl+u":
+        st.buffer = st.buffer[st.cursor :]
+        st.cursor = 0
+        st.error = ""
+        reset_navigation(st)
+        return
+    if key == "ctrl+k":
+        st.buffer = st.buffer[: st.cursor]
+        st.error = ""
+        reset_navigation(st)
+        return
+    if key == "ctrl+w":
+        delete_word(st)
+        return
+
+    if len(key) == 1 and key.isprintable():
+        insert_text(st, key)
+
+
+# --------------------------------------------------------------------------
+# entry points
+# --------------------------------------------------------------------------
+
+
+def demo_state() -> State:
+    st = State(angle="DEG", memory=12.5)
+    st.history = [
+        ("1/3", fmt_number(1 / 3)),
+        ("sin(pi/2)", "1"),
+        ("2^10", "1,024"),
+        ("(12+8)*3", "60"),
+    ]
+    st.ans = 60
+    st.buffer = "sqrt(16)+sin(30)*2^3-1"
+    st.cursor = len(st.buffer)
+    return st
+
+
+def print_demo(width: int, color: bool) -> None:
+    st = demo_state()
+    pal = Palette(color)
+    cols = max(width, 54)
+    lines = build_frame(st, pal, cols, 30, 0.0)
+    sys.stdout.write("\n".join(lines) + "\n")
+    sys.stdout.flush()
+
+
+def one_shot(expression: str, angle: str, color: bool) -> int:
+    st = State(angle=angle)
+    try:
+        value = calc(expression, st)
+    except CalcError as exc:
+        print(f"错误: {exc}", file=sys.stderr)
+        return 1
+    pal = Palette(color)
+    if color:
+        print(gradient(pretty(expression), pal) + pal.style(C["muted"]) + "  =  " + pal.reset + pal.style(C["green"], bold=True) + fmt_number(value) + pal.reset)
+    else:
+        print(f"{pretty(expression)}  =  {fmt_number(value)}")
+    return 0
+
+
+def print_help() -> None:
+    print(
+        f"""{APP_NAME} {VERSION} — a beautiful terminal calculator
+
+用法 / Usage
+  python calculator.py                启动交互界面 / launch the interactive UI
+  python calculator.py "2*(3+4)"      直接计算 / evaluate once
+  python calculator.py --demo         预览界面 / print a static preview
+  python calculator.py --rad "sin(30)"  使用弧度 / evaluate in radians
+
+选项 / Options
+  --no-color, --plain   关闭颜色 / disable ANSI colors
+  --color               强制颜色 / force ANSI colors
+  --width N             预览宽度 / preview width (default 100)
+  --rad                 弧度模式 / radians instead of degrees
+  --no-save             不读写历史会话 / do not persist history
+  -h, --help            显示帮助 / show this help
+  -v, --version         显示版本 / show version
+
+交互 / Keys
+  Enter 计算 · ↑↓ 历史 · Tab 补全 · F1 帮助 · F2 角度
+  F3 记忆加 · F4 记忆取 · F5 复制结果 · ^V 粘贴
+  F6 计算/绘图切换 · PgUp/PgDn 缩放图像
+  ^L 清空 · Esc 清空输入 · ^C 退出
+
+绘图 / Graph
+  F6 打开函数图像，输入含 x 的表达式；Enter 固定当前 f(x)
+  :plot sin(x)   :range -10 10   :resetgraph   :calc
+"""
+    )
+
+
+def main(argv=None) -> int:
+    configure_stdout()
+    args = list(sys.argv[1:] if argv is None else argv)
+
+    demo = False
+    width = 100
+    angle = "DEG"
+    persist = True
+    color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+    parts = []
+
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--demo":
+            demo = True
+        elif arg in ("--no-color", "--plain"):
+            color = False
+        elif arg == "--color":
+            color = True
+        elif arg in ("--no-save", "--ephemeral"):
+            persist = False
+        elif arg == "--rad":
+            angle = "RAD"
+        elif arg == "--width" and i + 1 < len(args):
+            i += 1
+            width = int(args[i])
+        elif arg.startswith("--width="):
+            width = int(arg.split("=", 1)[1])
+        elif arg in ("-h", "--help"):
+            print_help()
+            return 0
+        elif arg in ("-v", "--version"):
+            print(f"{APP_NAME} {VERSION}")
+            return 0
+        elif arg.startswith("-") and not re.fullmatch(r"-\d+(\.\d+)?", arg):
+            print(f"未知选项: {arg}", file=sys.stderr)
+            return 2
+        else:
+            parts.append(arg)
+        i += 1
+
+    expression = " ".join(parts).strip()
+    if expression:
+        return one_shot(expression, angle, color)
+    if demo:
+        print_demo(width, color)
+        return 0
+    return run_app(color, persist)
+
+
+def run_app(color: bool, persist: bool = True) -> int:
+    enable_vt()
+    if not sys.stdout.isatty() or not sys.stdin.isatty():
+        print("请在交互式终端中运行，或使用 --demo 预览，例如：")
+        print("  python calculator.py --demo")
+        print("  python calculator.py \"2*(3+4)\"")
+        return 0
+
+    pal = Palette(color, backdrop=(9, 14, 26))
+    st = State()
+    if persist:
+        load_session(st)
+    sys.stdout.write("\x1b]0;NEBULA CALC\x07\x1b[?1049h\x1b[?25l\x1b[?7l")
+    sys.stdout.flush()
+    try:
+        with RawInput() as reader:
+            splash(st, pal)
+            last_size = term_size()
+            while True:
+                key = reader.poll(0.20 if st.moss else (0.15 if st.cursed else 0.30))
+                if st.moss:
+                    if key == "ctrl+c":
+                        raise SystemExit
+                    if key is not None:
+                        _handle_moss_key(key, st)
+                    last_size = term_size()
+                    draw(st, pal)
+                    continue
+                if key is None:
+                    size = term_size()
+                    if st.cursed or size != last_size:
+                        last_size = size
+                        draw(st, pal)
+                    continue
+                if key == "enter" and is_moss_trigger(st.buffer):
+                    moss_start(st, pal, reader)
+                    last_size = term_size()
+                    draw(st, pal)
+                    continue
+                if key == "enter" and st.buffer.strip() == RITUAL_TRIGGER:
+                    st.buffer = ""
+                    st.cursor = 0
+                    st.error = ""
+                    st.help_open = False
+                    st.shimmer = 0.0
+                    reset_navigation(st)
+                    ritual(st, pal, reader)
+                    last_size = term_size()
+                    draw(st, pal)
+                    continue
+                if key == "enter" and st.cursed and st.buffer.strip() == HELL_POEM_TRIGGER:
+                    st.buffer = ""
+                    st.cursor = 0
+                    st.error = ""
+                    st.help_open = False
+                    st.shimmer = 0.0
+                    reset_navigation(st)
+                    hell_poem(st, pal, reader)
+                    last_size = term_size()
+                    draw(st, pal)
+                    continue
+                handle_key(key, st)
+                if persist and key in ("enter", "f2", "f3", "f6", "pageup", "pagedown", "ctrl+l"):
+                    save_session(st)
+                last_size = term_size()
+                draw(st, pal)
+    except (KeyboardInterrupt, EOFError, SystemExit):
+        pass
+    finally:
+        if persist:
+            save_session(st)
+        sys.stdout.write(RESET + "\x1b]0;NEBULA CALC\x07\x1b[?7h\x1b[?25h\x1b[?1049l")
+        sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+
