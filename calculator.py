@@ -2940,7 +2940,6 @@ def moss_connect(st: State, pal: Palette, reader=None, rng=None) -> bool:
 
 def moss_start(st: State, pal: Palette, reader=None, rng=None) -> bool:
     if st.moss_banned:
-        st.error = "已列入异常人员黑名单 · 本会话无法连接 550W"
         return False
     st.buffer = ""
     st.cursor = 0
@@ -3720,7 +3719,7 @@ def run_app(color: bool, persist: bool = True) -> int:
                         st.moss_deny_tick -= 1
                         if st.moss_deny_tick == 0:
                             st.moss = False
-                            st.error = "已拒绝访问 · IP 已记录 · 已加入异常人员黑名单（本会话锁定）"
+                            st.error = ""
                         last_size = term_size()
                         draw(st, pal)
                         continue
