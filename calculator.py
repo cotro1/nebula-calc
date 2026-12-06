@@ -3041,14 +3041,61 @@ def add_moss_quote(st: State, rng=None) -> str:
     return quote
 
 
+def run_powershell(cmd: str, st: State, timeout: float = 15.0) -> None:
+    """Execute a PowerShell command and echo its output into the MOSS terminal.
+
+    Super-admin only. Each output line is appended to ``st.moss_lines`` as it
+    streams, so the terminal reads like a real shell. Non-ASCII output is
+    decoded defensively (cp936 / utf-8 / latin-1 fallbacks).
+    """
+    import subprocess
+
+    st.moss_lines.append("PS > " + cmd)
+    del st.moss_lines[:-200]
+    if not cmd.strip():
+        return
+
+    if os.name == "nt":
+        argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd]
+        enc = "gbk"  # Windows PowerShell 控制台输出为 GB2312/cp936
+    else:
+        # 非 Windows 平台退化为普通 shell（本机为 Windows，通常不会走到这）
+        argv = ["sh", "-c", cmd]
+        enc = "utf-8"
+
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding=enc,
+        errors="replace",
+        cwd=os.path.expanduser("~"),
+    )
+    try:
+        for raw_line in proc.stdout:
+            line = raw_line.rstrip("\r\n")
+            if line:
+                st.moss_lines.append("  " + line)
+            del st.moss_lines[:-400]
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            st.moss_lines.append("[SYS] 命令超时，已终止")
+            del st.moss_lines[:-400]
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    del st.moss_lines[:-400]
+
+
 def activate_moss(st: State) -> None:
     st.moss = True
     st.moss_lines = list(MOSS_BOOT_LINES)
     st.moss_tick = 0
     st.moss_last_quote = ""
     add_moss_quote(st)
-
-
 def moss_connect(st: State, pal: Palette, reader=None, rng=None) -> bool:
     """Animate a multi-act uplink, then either grant access or show a refusal."""
     previous_backdrop = pal.backdrop
@@ -3178,13 +3225,28 @@ def _handle_moss_key(key: str, st: State) -> None:
 
     # Normal MOSS mode: build a tiny command buffer.
     if key == "enter":
-        cmd = st.moss_cmd.strip().lower()
+        raw = st.moss_cmd.strip()
         st.moss_cmd = ""
-        if cmd == "sudo":
+        cmd_lower = raw.lower()
+        if cmd_lower == "sudo":
             st.moss_pw_mode = True
             st.moss_pw = ""
-        elif cmd:
-            add_moss_quote(st)
+        elif cmd_lower in ("clear", "cls"):
+            st.moss_lines = []
+        elif cmd_lower in ("help", "?"):
+            st.moss_lines.append("[SYS] sudo —— 请求超级管理员权限")
+            st.moss_lines.append("[SYS] clear —— 清屏")
+            st.moss_lines.append("[SYS] <powershell 命令> —— 提权后执行任意 PowerShell 命令")
+            del st.moss_lines[:-200]
+        elif cmd_lower in ("exit", "quit"):
+            st.moss = False
+            st.moss_cmd = ""
+        elif raw:
+            if st.moss_super:
+                run_powershell(raw, st)
+            else:
+                st.moss_lines.append("[DENY] 权限不足 · 请输入 sudo 并校验密码")
+                del st.moss_lines[:-200]
         return
     if key == "esc":
         st.moss_cmd = ""
