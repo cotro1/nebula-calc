@@ -2604,6 +2604,137 @@ def build_moss_frame(st: State, pal: Palette, cols: int, rows: int, phase: float
     return out
 
 
+# 多阶段进入流程的幕数据
+MOSS_WARNING_LINES = (
+    "未经授权的访问将受到追踪与制裁。",
+    "本中继节点受地球联合政府管辖。",
+    "所有连接均被记录，凭证将实时上报。",
+)
+
+MOSS_BOOT_SEQ = (
+    ("MOSS 核心内核", "v5.50.0-w"),
+    ("深空中继握手", "QL-7/Ω"),
+    ("加载身份认证模块", "ID-AUTH"),
+    ("校验权限矩阵", "ACL-550W"),
+    ("初始化神经接口", "NEURAL-LINK"),
+    ("建立量子信道", "ENTANGLED"),
+)
+
+
+def _moss_frame_box(pal: Palette, width: int, title: str, title_rgb, body: list) -> list[str]:
+    """A centred box with a title bar and body rows (list of (text, style) or str)."""
+    lines = [
+        border_top(width, title, pal, title_rgb),
+    ]
+    for row in body:
+        # 空字符串或空元组/空列表 = 空行
+        if row == "" or row == ("", "") or row == []:
+            lines.append(box_row([("", "")], width, pal))
+        elif isinstance(row, str):
+            lines.append(box_row([(row, "")], width, pal))
+        else:
+            lines.append(box_row(row, width, pal))
+    lines.append(border_bottom(width, pal))
+    return lines
+
+
+def _moss_width(cols: int) -> int:
+    width = min(max(cols - 8, 36), 84)
+    if (cols - width) % 2:
+        width -= 1
+    return width
+
+
+def _moss_centred_frame(pal: Palette, cols: int, rows: int, title: str, title_rgb, body: list) -> list[str]:
+    width = _moss_width(cols)
+    margin = " " * max(0, (cols - width) // 2)
+    content = _moss_frame_box(pal, width, title, title_rgb, body)
+    top = max(0, (rows - len(content)) // 2)
+    return [""] * top + [margin + line for line in content]
+
+
+def moss_warning_frame(pal: Palette, cols: int, rows: int, shown: int, tick: int) -> list[str]:
+    """Act 1: flashing red access warning with lines revealed one by one."""
+    blink = (tick // 3) % 2 == 0
+    warn_rgb = C["red"] if blink else (255, 150, 90)
+    width = _moss_width(cols)
+    margin = " " * max(0, (cols - width) // 2)
+
+    head = [
+        ("⚠ ", pal.style(warn_rgb, bold=True)),
+        ("ACCESS WARNING", pal.style(warn_rgb, bold=True)),
+    ]
+    body: list = [head]
+    body.append(("", ""))
+    for i, line in enumerate(MOSS_WARNING_LINES):
+        if i < shown:
+            body.append([("  · ", pal.style(C["dim"])), (line, pal.style(C["red"]))])
+        else:
+            body.append([("  · ", pal.style(C["dim"])), (" ", pal.style(C["dim"]))])
+    body.append(("", ""))
+    body.append([("", ""), ("验证身份以继续 …", pal.style(C["dim"], dim=True))])
+
+    content = _moss_frame_box(pal, width, "MOSS-550W // 访问警告", warn_rgb, body)
+    top = max(0, (rows - len(content)) // 2)
+    return [""] * top + [margin + line for line in content]
+
+
+def moss_boot_frame(pal: Palette, cols: int, rows: int, shown: int, char: int) -> list[str]:
+    """Act 2: typewriter boot log."""
+    width = _moss_width(cols)
+    margin = " " * max(0, (cols - width) // 2)
+    body: list = [("", "")]
+    for i, (name, code) in enumerate(MOSS_BOOT_SEQ):
+        if i < shown:
+            state = "OK"
+            st_style = pal.style(C["green"])
+        elif i == shown:
+            state = ">>"
+            st_style = pal.style(C["accent"], bold=True)
+        else:
+            state = "  "
+            st_style = pal.style(C["dim"], dim=True)
+        if i < shown:
+            name_text = name
+        elif i == shown:
+            name_text = name[:char]
+        else:
+            name_text = ""
+        body.append(
+            [
+                ("[ ", pal.style(C["dim"])),
+                (state, st_style),
+                (" ] ", pal.style(C["dim"])),
+                (name_text, pal.style(C["text"], bold=(state == ">>"))),
+                ("  " + (code if i <= shown else ""), pal.style(C["dim"])),
+            ]
+        )
+    body.append(("", ""))
+    body.append([("", ""), ("MOSS 550W · BOOT SEQUENCE", pal.style(C["green"], bold=True))])
+
+    content = _moss_frame_box(pal, width, "DEEP SPACE RELAY // 初始化", C["green"], body)
+    top = max(0, (rows - len(content)) // 2)
+    return [""] * top + [margin + line for line in content]
+
+
+def moss_grant_frame(pal: Palette, cols: int, rows: int, tick: int) -> list[str]:
+    """Act 4: access granted flash."""
+    width = _moss_width(cols)
+    margin = " " * max(0, (cols - width) // 2)
+    g = C["green"]
+    bright = (tick % 4) < 2
+    body: list = [
+        ("", ""),
+        [("ACCESS GRANTED", pal.style(g, bold=True) if bright else pal.style(C["dim"], dim=True))],
+        ("", ""),
+        [("", ""), ("MOSS 550W · ONLINE", pal.style(g))],
+        [("", ""), ("终端接管中 …", pal.style(C["accent"], bold=True))],
+    ]
+    content = _moss_frame_box(pal, width, "MOSS-550W // 授权", C["green"], body)
+    top = max(0, (rows - len(content)) // 2)
+    return [""] * top + [margin + line for line in content]
+
+
 def _moss_stage_state(index: int, progress: int, denied: bool) -> str:
     if progress >= 100:
         if denied and index == len(MOSS_STAGES) - 1:
@@ -2919,22 +3050,69 @@ def activate_moss(st: State) -> None:
 
 
 def moss_connect(st: State, pal: Palette, reader=None, rng=None) -> bool:
-    """Animate the uplink, then either grant access or show a refusal."""
+    """Animate a multi-act uplink, then either grant access or show a refusal."""
     previous_backdrop = pal.backdrop
     pal.backdrop = MOSS_BG
     plan = make_moss_plan(rng)
     sys.stdout.write("\x1b]0;550W // MOSS UPLINK\x07")
     sys.stdout.flush()
+
+    # Act 1 — 访问警告（红字闪烁 + 逐行揭示）
     first = True
-    for progress in range(0, 101, 4):
+    tick = 0
+    for shown in range(len(MOSS_WARNING_LINES) + 1):
+        deadline = time.monotonic() + (0.5 if shown == 0 else 0.45)
+        while time.monotonic() < deadline:
+            cols, rows = term_size()
+            present(moss_warning_frame(pal, cols, rows, shown, tick), pal, first=first)
+            first = False
+            tick += 1
+            _moss_wait(reader, 0.08)
+    _moss_wait(reader, 0.25)
+
+    # Act 2 — 启动序列（打字机）
+    first = True
+    for i, (name, _code) in enumerate(MOSS_BOOT_SEQ):
+        for ch in range(len(name) + 1):
+            cols, rows = term_size()
+            present(moss_boot_frame(pal, cols, rows, i, ch), pal, first=first)
+            first = False
+            _moss_wait(reader, 0.03)
+        _moss_wait(reader, 0.08)
+    _moss_wait(reader, 0.3)
+
+    # Act 3 — 握手进度（非线性：卡顿 + 抖动）
+    first = True
+    progress = 0
+    jitter_seed = (sum(ord(c) for c in plan.session + plan.node)) % 7
+    while progress < 100:
         cols, rows = term_size()
         present(moss_connect_frame(progress, cols, rows, pal, plan), pal, first=first)
         first = False
-        _moss_wait(reader, 0.055 if progress < 100 else 0.55)
+        _moss_wait(reader, 0.05 if progress < 100 else 0.55)
+        step = 4 if (progress + jitter_seed) % 17 else 1  # 偶发卡顿
+        progress = min(100, progress + step)
+    cols, rows = term_size()
+    present(moss_connect_frame(100, cols, rows, pal, plan), pal, first=first)
+    _moss_wait(reader, 0.5)
+
     if plan.denied:
         moss_denied(pal, reader, plan)
         pal.backdrop = previous_backdrop
         return False
+
+    # Act 4 — 授权（绿色闪烁）
+    first = True
+    tick = 0
+    deadline = time.monotonic() + 1.2
+    while time.monotonic() < deadline:
+        cols, rows = term_size()
+        present(moss_grant_frame(pal, cols, rows, tick), pal, first=first)
+        first = False
+        tick += 1
+        _moss_wait(reader, 0.08)
+
+    pal.backdrop = previous_backdrop
     return True
 
 
