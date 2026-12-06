@@ -541,6 +541,8 @@ class State:
     moss_cmd: str = ""
     # sudo 密码错误后列入异常黑名单：本会话内锁定，无法再连接 550W
     moss_banned: bool = False
+    # 密码错误后红字停留展示的倒计时（>0 表示展示中，结束后自动踢回计算器）
+    moss_deny_tick: int = 0
 
 
 def _finite_number(value) -> bool:
@@ -2546,6 +2548,16 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
                     pal,
                 )
             )
+        elif st.moss_deny_tick > 0:
+            lines.append(
+                box_row(
+                    [
+                        ("[ACCESS DENIED] 连接已终止", pal.style(C["red"], bold=True)),
+                    ],
+                    width,
+                    pal,
+                )
+            )
         else:
             lines.append(
                 box_row(
@@ -2970,8 +2982,7 @@ def _handle_moss_key(key: str, st: State) -> None:
                 st.moss_pw = ""
                 st.moss_cmd = ""
                 st.moss_banned = True
-                st.moss = False
-                st.error = "已拒绝访问 · IP 已记录 · 已加入异常人员黑名单（本会话锁定）"
+                st.moss_deny_tick = 18  # 约 3 秒后自动踢回计算器
             del st.moss_lines[:-200]
             return
         if key == "esc":
@@ -3704,6 +3715,15 @@ def run_app(color: bool, persist: bool = True) -> int:
                 if st.moss:
                     if key == "ctrl+c":
                         raise SystemExit
+                    # 密码错误后的红字展示阶段：不再响应输入，倒计时结束踢回计算器
+                    if st.moss_deny_tick > 0:
+                        st.moss_deny_tick -= 1
+                        if st.moss_deny_tick == 0:
+                            st.moss = False
+                            st.error = "已拒绝访问 · IP 已记录 · 已加入异常人员黑名单（本会话锁定）"
+                        last_size = term_size()
+                        draw(st, pal)
+                        continue
                     if key is not None:
                         _handle_moss_key(key, st)
                     last_size = term_size()
