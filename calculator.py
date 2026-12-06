@@ -539,6 +539,8 @@ class State:
     moss_pw: str = ""
     moss_pw_mode: bool = False
     moss_cmd: str = ""
+    # sudo 密码错误后列入异常黑名单：本会话内锁定，无法再连接 550W
+    moss_banned: bool = False
 
 
 def _finite_number(value) -> bool:
@@ -2510,6 +2512,8 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
         newest = index == newest_index
         if not text:
             style = ""
+        elif text.startswith("[DENY]"):
+            style = pal.style(C["red"], bold=True)
         elif text.startswith("[SYS]"):
             style = pal.style(C["accent"], dim=not newest)
         else:
@@ -2923,6 +2927,9 @@ def moss_connect(st: State, pal: Palette, reader=None, rng=None) -> bool:
 
 
 def moss_start(st: State, pal: Palette, reader=None, rng=None) -> bool:
+    if st.moss_banned:
+        st.error = "已列入异常人员黑名单 · 本会话无法连接 550W"
+        return False
     st.buffer = ""
     st.cursor = 0
     st.error = ""
@@ -2956,10 +2963,15 @@ def _handle_moss_key(key: str, st: State) -> None:
                 st.moss_pw_mode = False
                 st.moss_pw = ""
             else:
-                st.moss_lines.append("MOSS > 无权限")
-                st.moss_lines.append("MOSS > 拒绝访问")
+                st.moss_lines.append("[DENY] 已拒绝访问")
+                st.moss_lines.append("[DENY] IP 已记录")
+                st.moss_lines.append("[DENY] 已加入异常人员黑名单")
                 st.moss_pw_mode = False
                 st.moss_pw = ""
+                st.moss_cmd = ""
+                st.moss_banned = True
+                st.moss = False
+                st.error = "已拒绝访问 · IP 已记录 · 已加入异常人员黑名单（本会话锁定）"
             del st.moss_lines[:-200]
             return
         if key == "esc":
@@ -3704,6 +3716,8 @@ def run_app(color: bool, persist: bool = True) -> int:
                         draw(st, pal)
                     continue
                 if key == "enter" and is_moss_trigger(st.buffer):
+                    st.buffer = ""
+                    st.cursor = 0
                     moss_start(st, pal, reader)
                     last_size = term_size()
                     draw(st, pal)
