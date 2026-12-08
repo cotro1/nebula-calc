@@ -170,6 +170,15 @@ Then, while the egg is active, type `666` and press `Enter`:
 
 Neither state is written to the session file: quit and restart and you get plain NEBULA CALC back. Any key skips the sigil and poem animations.
 
+### The golden cross
+
+Type `god` (any case) and press `Enter`:
+
+- a Latin cross built from two extruded prisms rotates into view over a near-black gold backdrop;
+- it is actually 3D — surface point cloud, z-buffer, headlight plus key light, a bevelled rim and a soft halo — so the shaft, the arms, the side faces and the top surfaces each read as their own plane;
+- `--lang en` swaps the caption for `K I N G D O M   C O M E`;
+- any key returns to the calculator, and nothing is written to the session.
+
 ### 550W · MOSS terminal
 
 Type `550w` (any case) and press `Enter`:
@@ -208,8 +217,9 @@ Commands inside the terminal:
 - **Cross-session memory**: history, memory, angle, `ans`, plot function and zoom range are written atomically to a JSON session file; a corrupt or missing file falls back silently.
 - **Clipboard**: `Ctrl+V` pastes (newlines and control characters are stripped), `F5` copies the current result; Win32 API on Windows, `pbpaste` / `wl-paste` / `xclip` / `xsel` elsewhere.
 - **ASCII art scaling**: the goat, the eye and the 550W banner are downsampled to the terminal; at the default 110×34 window the 550W banner is shown at full width.
+- **The cross is a renderer, not a sprite**: two prisms are sampled into a point cloud, rotated, projected with perspective and resolved through a z-buffer; brightness comes from a headlight plus a key light and a specular term, the silhouette is chamfered for a metal rim, and the halo is a cheap bloom pass.
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
-- **Test coverage**: 62 tests over parsing, evaluation, formatting, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes.
+- **Test coverage**: 68 tests over parsing, evaluation, formatting, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes.
 
 ## Files
 
@@ -229,6 +239,11 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.6
+
+- New easter egg: type `god` to summon a rotating 3D golden cross, rendered for real — point cloud, z-buffer, per-face shading, bevelled rim, soft halo — captioned in both languages and skippable with any key.
+- Six new tests: trigger routing, silhouette shape, tiny terminals, rotation shading, English caption and backdrop restoration (68 in total).
 
 ### 1.5
 

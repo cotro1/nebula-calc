@@ -645,6 +645,123 @@ class MossTests(unittest.TestCase):
         self.assertEqual(len(quote_lines), 1)
 
 
+class CrossTests(unittest.TestCase):
+    """The GOD easter egg: a rotating 3D cross rendered from a point cloud."""
+
+    def setUp(self):
+        c.set_lang("zh")
+        self.addCleanup(c.set_lang, "zh")
+
+    def test_trigger_is_case_insensitive(self):
+        seen = []
+
+        class FakeReader:
+            def __init__(self):
+                self.keys = iter(("G", "O", "D", "enter", None, "ctrl+c"))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def poll(self, timeout=None):
+                return next(self.keys, "ctrl+c")
+
+        class FakeOut:
+            def isatty(self):
+                return True
+
+            def write(self, text):
+                pass
+
+            def flush(self):
+                pass
+
+        class FakeIn:
+            def isatty(self):
+                return True
+
+        with mock.patch.multiple(
+            c,
+            RawInput=FakeReader,
+            splash=lambda *args: None,
+            draw=lambda *args, **kwargs: None,
+            save_session=lambda *args, **kwargs: True,
+            enable_vt=lambda: None,
+            term_size=lambda: (88, 30),
+            holy_cross=lambda *args, **kwargs: seen.append(args[0]),
+        ):
+            with mock.patch.object(c.sys, "stdout", FakeOut()):
+                with mock.patch.object(c.sys, "stdin", FakeIn()):
+                    self.assertEqual(c.run_app(False, persist=False), 0)
+
+        self.assertEqual(len(seen), 1)
+        self.assertFalse(seen[0].buffer)
+
+    def test_frame_is_a_solid_cross(self):
+        pal = c.Palette(False)
+        lines = c._cross_frame(0.0, 0.0, 100, 30, 0, pal)
+        self.assertEqual(len(lines), 30)
+        for line in lines:
+            self.assertLessEqual(c.text_width(line), 100)
+
+        spans = []
+        for line in lines:
+            cells = [i for i, ch in enumerate(line) if ch != " "]
+            spans.append((cells[0], cells[-1], len(cells)) if cells else None)
+        filled = [span for span in spans if span]
+        self.assertGreaterEqual(len(filled), 18)  # tall enough to read as a cross
+
+        widest = max(span[2] for span in filled)
+        narrowest = min(span[2] for span in filled[len(filled) // 2:])
+        self.assertGreater(widest, 28)  # the arms
+        self.assertLess(narrowest, 16)  # the shaft
+        # Everything stays inside the screen and roughly centred.
+        self.assertGreaterEqual(min(span[0] for span in filled), 20)
+        self.assertLessEqual(max(span[1] for span in filled), 80)
+
+    def test_frame_survives_tiny_terminals(self):
+        pal = c.Palette(False)
+        for cols, rows in ((44, 16), (32, 14), (24, 12)):
+            lines = c._cross_frame(0.3, 0.0, cols, rows, 0, pal)
+            self.assertEqual(len(lines), rows)
+            for line in lines:
+                self.assertLessEqual(c.text_width(line), cols)
+
+    def test_rotation_changes_the_shading(self):
+        pal = c.Palette(False)
+        front = c._cross_frame(0.0, 0.0, 100, 30, 0, pal)
+        turned = c._cross_frame(0.6, 0.0, 100, 30, 0, pal)
+        self.assertNotEqual(front[len(front) // 2], turned[len(turned) // 2])
+
+    def test_english_cross_has_no_chinese(self):
+        c.set_lang("en")
+        pal = c.Palette(False)
+        title = c.t("✝  天 国 之 门   ·   KINGDOM COME  ✝")
+        lines = c._cross_frame(0.0, 0.0, 100, 30, 0, pal, title=title, hint=c.t("按任意键返回"))
+        han = re.compile(r"[\u4e00-\u9fff]")
+        for line in lines:
+            self.assertIsNone(han.search(line), line)
+
+    def test_holy_cross_restores_the_backdrop(self):
+        pal = c.Palette(True, backdrop=(9, 14, 26))
+
+        class FakeReader:
+            def poll(self, timeout=None):
+                return "enter"
+
+        with mock.patch.multiple(
+            c,
+            term_size=lambda: (100, 30),
+            present=lambda *args, **kwargs: None,
+            _pulse=lambda reader, seconds: True,
+        ):
+            with mock.patch.object(c.sys, "stdout", mock.MagicMock()):
+                c.holy_cross(c.State(), pal, FakeReader())
+        self.assertEqual(pal.backdrop, (9, 14, 26))
+
+
 class LanguageTests(unittest.TestCase):
     HAN = re.compile(r"[\u4e00-\u9fff]")
 

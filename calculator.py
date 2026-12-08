@@ -23,7 +23,7 @@ import warnings
 from dataclasses import dataclass, field
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.5"
+VERSION = "1.6"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -123,6 +123,8 @@ EN_TEXT = {
     "◉  全 视 之 眼  ·  ALL-SEEING EYE  ◉": "◉  A L L - S E E I N G   E Y E  ◉",
     "任意键跳过": "any key to skip",
     "按任意键返回": "press any key to return",
+    # --- easter egg: 3D golden cross ---
+    "✝  天 国 之 门   ·   KINGDOM COME  ✝": "✝   K I N G D O M   C O M E   ✝",
     # --- easter egg: 550W ---
     "MOSS 550W · LINK ESTABLISHED · ^C 退出（重启恢复）": "MOSS 550W · LINK ESTABLISHED · ^C exit (restart to restore)",
     "解析深空中继": "route deep-space relay",
@@ -2652,6 +2654,289 @@ def ritual(st: State, pal: Palette, reader=None) -> None:
 
 
 # --------------------------------------------------------------------------
+# easter egg: GOD → a rotating 3D golden cross
+# --------------------------------------------------------------------------
+
+GOLD_TRIGGER = "god"
+GOLD_BG = (8, 5, 2)
+GOLD_RAMP = " .·:-=+*#%@"
+GOLD_STOPS = ((44, 25, 6), (128, 86, 14), (226, 172, 44), (255, 226, 130), (255, 250, 214))
+_GOLD_CLOUD = None
+
+
+def _gold_rgb(level: float):
+    level = max(0.0, min(1.0, level))
+    pos = level * (len(GOLD_STOPS) - 1)
+    idx = int(pos)
+    if idx >= len(GOLD_STOPS) - 1:
+        return GOLD_STOPS[-1]
+    low, high = GOLD_STOPS[idx], GOLD_STOPS[idx + 1]
+    frac = pos - idx
+    return tuple(round(low[i] + (high[i] - low[i]) * frac) for i in range(3))
+
+
+def _steps(low: float, high: float, step: float) -> list[float]:
+    count = max(1, int(round(abs(high - low) / step)))
+    return [low + (high - low) * i / count for i in range(count + 1)]
+
+
+def _cross_cloud():
+    """Surface points (x, y, z, nx, ny, nz) of two prisms forming a Latin cross."""
+    global _GOLD_CLOUD
+    if _GOLD_CLOUD is not None:
+        return _GOLD_CLOUD
+    step = 0.05
+    prisms = (
+        (-0.34, 0.34, -1.42, 1.42, -0.30, 0.30),   # upright
+        (-1.06, 1.06, 0.30, 0.96, -0.30, 0.30),    # crossbar
+    )
+    points = []
+    for x0, x1, y0, y1, z0, z1 in prisms:
+        # A terminal cell is about twice as tall as it is wide, so horizontal
+        # samples need to be denser to keep the projected surface gap-free.
+        xs = _steps(x0, x1, step * 0.55)
+        ys = _steps(y0, y1, step)
+        zs = _steps(z0, z1, step)
+        for sign, plane in ((-1.0, x0), (1.0, x1)):
+            for y in ys:
+                for z in zs:
+                    points.append((plane, y, z, sign, 0.0, 0.0))
+        for sign, plane in ((-1.0, y0), (1.0, y1)):
+            for x in xs:
+                for z in zs:
+                    points.append((x, plane, z, 0.0, sign, 0.0))
+        for sign, plane in ((-1.0, z0), (1.0, z1)):
+            for x in xs:
+                for y in ys:
+                    points.append((x, y, plane, 0.0, 0.0, sign))
+    _GOLD_CLOUD = tuple(points)
+    return _GOLD_CLOUD
+
+
+def _overlay_line(lines: list[str], row: int, text: str, style: str, cols: int, pal: Palette) -> None:
+    if not text or not (0 <= row < len(lines)):
+        return
+    inner = max(0, cols - text_width(text))
+    pad_left = inner // 2
+    lines[row] = " " * pad_left + style + text + pal.reset + " " * (inner - pad_left)
+
+
+def _cross_frame(
+    yaw: float,
+    pitch: float,
+    cols: int,
+    rows: int,
+    tick: int,
+    pal: Palette,
+    title: str = "",
+    hint: str = "",
+    gain: float = 1.0,
+) -> list[str]:
+    cols = max(20, cols)
+    rows = max(12, rows)
+    total = cols * rows
+    zbuf = [-1e9] * total
+    bsum = [0.0] * total
+    bcnt = [0] * total
+    znorm = [0.0] * total
+    unit = min(rows * 0.245, cols * 0.112)
+    centre_x = (cols - 1) * 0.5
+    centre_y = (rows - 1) * 0.5 - rows * 0.015
+    cam = 5.4
+    cos_y, sin_y = math.cos(yaw), math.sin(yaw)
+    cos_p, sin_p = math.cos(pitch), math.sin(pitch)
+    lx, ly, lz = -0.20, 0.58, 0.79
+    norm = math.sqrt(lx * lx + ly * ly + lz * lz)
+    lx, ly, lz = lx / norm, ly / norm, lz / norm
+    fx, fy, fz = 0.62, -0.18, 0.76
+    fnorm = math.sqrt(fx * fx + fy * fy + fz * fz)
+    fx, fy, fz = fx / fnorm, fy / fnorm, fz / fnorm
+    hx, hy, hz = lx, ly, lz + 1.0
+    hnorm = math.sqrt(hx * hx + hy * hy + hz * hz)
+    hx, hy, hz = hx / hnorm, hy / hnorm, hz / hnorm
+
+    for x, y, z, nx, ny, nz in _cross_cloud():
+        rx = x * cos_y + z * sin_y
+        rz = z * cos_y - x * sin_y
+        py = y * cos_p - rz * sin_p
+        pz = y * sin_p + rz * cos_p
+        nrx = nx * cos_y + nz * sin_y
+        nrz = nz * cos_y - nx * sin_y
+        nry = ny * cos_p - nrz * sin_p
+        npz = ny * sin_p + nrz * cos_p
+        # Skip faces that are seen edge-on or from behind: they would collapse
+        # into a one-cell-wide spike hanging off the silhouette.
+        if npz < 0.12:
+            continue
+
+        perspective = cam / (cam - pz)
+        sx = int(round(centre_x + rx * unit * 2.0 * perspective))
+        sy = int(round(centre_y - py * unit * perspective))
+        if sx < 0 or sx >= cols or sy < 0 or sy >= rows:
+            continue
+        index = sy * cols + sx
+        depth = zbuf[index]
+        # Bias towards the surface that faces the camera, so a coplanar side
+        # face can never win the tie against the front face it hides behind.
+        depth_key = pz + 0.06 * npz
+        if depth_key < depth - 0.04:
+            continue
+        headlight = max(0.0, npz)
+        lambert = max(0.0, nrx * lx + nry * ly + npz * lz)
+        fill = max(0.0, nrx * fx + nry * fy + npz * fz) * 0.34
+        spec = max(0.0, nrx * hx + nry * hy + npz * hz) ** 90 * 0.40
+        rim = (1.0 - abs(npz)) ** 6 * 0.12
+        fade = 0.80 + 0.20 * ((pz + 1.5) / 3.0)
+        value = min(
+            1.0,
+            (0.13 + 0.73 * headlight + 0.26 * lambert * (1.0 - 0.7 * headlight) + 0.08 * fill + spec + rim)
+            * fade
+            * gain,
+        )
+        if depth_key > depth + 0.04:
+            zbuf[index] = depth_key
+            bsum[index] = value
+            bcnt[index] = 1
+            znorm[index] = npz
+        elif abs(npz - znorm[index]) < 0.15:
+            # Average coplanar samples so a flat surface reads as one tone
+            # instead of a speckled mess. A different facing means a different
+            # surface at the same depth, which must not bleed through.
+            bsum[index] += value
+            bcnt[index] += 1
+            if depth_key > depth:
+                zbuf[index] = depth_key
+
+    bright = [bsum[i] / bcnt[i] if bcnt[i] else 0.0 for i in range(total)]
+
+    # Chamfer the rim: cells on the silhouette get a darker outline, which
+    # reads as a bevelled metal edge instead of a hard pixel boundary.
+    shaded = list(bright)
+    for sy in range(rows):
+        base = sy * cols
+        for sx in range(cols):
+            index = base + sx
+            if bright[index] <= 0.0:
+                continue
+            if (
+                sx == 0
+                or sx == cols - 1
+                or sy == 0
+                or sy == rows - 1
+                or bright[index - 1] <= 0.0
+                or bright[index + 1] <= 0.0
+                or bright[index - cols] <= 0.0
+                or bright[index + cols] <= 0.0
+            ):
+                shaded[index] = bright[index] * 0.64
+
+    halo = [0.0] * total
+    for sy in range(rows):
+        base = sy * cols
+        for sx in range(cols):
+            value = bright[base + sx]
+            if value <= 0.0:
+                continue
+            for dy in (-1, 0, 1):
+                ty = sy + dy
+                if ty < 0 or ty >= rows:
+                    continue
+                for dx in (-1, 0, 1):
+                    tx = sx + dx
+                    if tx < 0 or tx >= cols or (dx == 0 and dy == 0):
+                        continue
+                    halo[ty * cols + tx] += value * (0.15 if dx == 0 or dy == 0 else 0.05)
+
+    styles = {}
+    ramp_last = len(GOLD_RAMP) - 1
+    lines = []
+    for sy in range(rows):
+        parts = []
+        current_style = None
+        base = sy * cols
+        for sx in range(cols):
+            index = base + sx
+            value = shaded[index]
+            if value > 0.02:
+                level = round(value * 26) / 26
+                char = GOLD_RAMP[min(ramp_last, 1 + int(level * ramp_last))]
+                alpha = level
+            else:
+                glow = halo[index]
+                if glow < 0.10:
+                    parts.append(" ")
+                    current_style = None
+                    continue
+                char = "·" if glow < 0.30 else (":" if glow < 0.55 else "*")
+                alpha = round(min(0.40, glow * 0.52) * 26) / 26
+            style = styles.get(alpha)
+            if style is None:
+                style = pal.style(_gold_rgb(alpha))
+                styles[alpha] = style
+            if style != current_style:
+                parts.append(style)
+                current_style = style
+            parts.append(char)
+        lines.append("".join(parts) + pal.reset)
+
+    _overlay_line(lines, max(0, int(rows * 0.06)), title, pal.style((255, 214, 116), bold=True), cols, pal)
+    _overlay_line(lines, rows - 2, hint, pal.style((196, 152, 74), dim=True), cols, pal)
+    return lines
+
+
+def holy_cross(st: State, pal: Palette, reader=None) -> None:
+    cols, rows = term_size()
+    previous_backdrop = pal.backdrop
+    pal.backdrop = GOLD_BG
+    started = time.monotonic()
+    sys.stdout.write("\x1b]0;KINGDOM COME\x07")
+    sys.stdout.flush()
+
+    title = t("✝  天 国 之 门   ·   KINGDOM COME  ✝")
+    hint = t("按任意键返回")
+
+    frames = 128
+    final_yaw = 0.34
+    first = True
+    for frame in range(frames + 1):
+        progress = frame / frames
+        ease = progress * progress * (3 - 2 * progress)
+        yaw = -0.55 + (final_yaw + 0.55) * ease
+        pitch = -0.21 + 0.05 * math.sin(progress * math.pi)
+        gain = min(1.0, 0.22 + progress * 1.75)
+        shown_title = title if progress > 0.34 else ""
+        lines = _cross_frame(yaw, pitch, cols, rows, frame, pal, title=shown_title, gain=gain)
+        present(lines, pal, first=first)
+        first = False
+        if _pulse(reader, 0.05):
+            break
+
+    final = _cross_frame(final_yaw, -0.16, cols, rows, frames, pal, title=title, hint=hint)
+    present(final, pal)
+    if reader is None:
+        pal.backdrop = previous_backdrop
+        return
+
+    deadline = time.monotonic() + 20.0
+    tick = 0
+    while time.monotonic() < deadline:
+        drift = math.sin(tick / 9.0) * 0.05
+        pulse = 0.87 + 0.13 * math.sin(tick / 5.0)
+        lines = _cross_frame(final_yaw + drift, -0.16, cols, rows, tick, pal, title=title, hint=hint, gain=pulse)
+        present(lines, pal)
+        tick += 1
+        key = reader.poll(0.08)
+        if key == "ctrl+c":
+            raise SystemExit
+        if key is not None:
+            break
+
+    pal.backdrop = previous_backdrop
+    sys.stdout.write("\x1b]0;NEBULA CALC\x07")
+    sys.stdout.flush()
+
+
+# --------------------------------------------------------------------------
 # easter egg: 550W / MOSS uplink
 # --------------------------------------------------------------------------
 
@@ -4325,6 +4610,17 @@ def run_app(color: bool, persist: bool = True) -> int:
                     st.shimmer = 0.0
                     reset_navigation(st)
                     ritual(st, pal, reader)
+                    last_size = term_size()
+                    draw(st, pal)
+                    continue
+                if key == "enter" and st.buffer.strip().lower() == GOLD_TRIGGER:
+                    st.buffer = ""
+                    st.cursor = 0
+                    st.error = ""
+                    st.help_open = False
+                    st.shimmer = 0.0
+                    reset_navigation(st)
+                    holy_cross(st, pal, reader)
                     last_size = term_size()
                     draw(st, pal)
                     continue
