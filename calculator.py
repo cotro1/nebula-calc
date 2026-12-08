@@ -23,7 +23,7 @@ import warnings
 from dataclasses import dataclass, field
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.4"
+VERSION = "1.5"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -31,6 +31,176 @@ VERSION = "1.4"
 
 RESET = "\x1b[0m"
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+# --------------------------------------------------------------------------
+# language layer
+# --------------------------------------------------------------------------
+# Every user-visible string stays written in Chinese at its call site and is
+# passed through t(); the English release simply carries a lookup table, so the
+# two versions can never drift apart structurally.
+
+LANG = "zh"
+
+EN_TEXT = {
+    # --- expression evaluation ---
+    "round 位数过多": "round: too many digits",
+    "阶乘需要整数": "factorial needs an integer",
+    "阶乘需要非负整数": "factorial needs a non-negative integer",
+    "阶乘数过大": "factorial too large",
+    "需要整数": "an integer is required",
+    "开方次数不能为 0": "root degree cannot be 0",
+    "数学域错误": "math domain error",
+    "不支持的字面量": "unsupported literal",
+    "未知名称 {name}": "unknown name {name}",
+    "指数过大": "exponent too large",
+    "除以零": "division by zero",
+    "数值溢出": "numeric overflow",
+    "运算符两边的类型不匹配": "type mismatch between operands",
+    "不支持的运算符": "unsupported operator",
+    "不支持这种调用": "unsupported call",
+    "未知函数 {name}": "unknown function {name}",
+    "不支持关键字参数": "keyword arguments are not supported",
+    "{name} 的参数不正确": "invalid argument for {name}",
+    "不支持的表达式": "unsupported expression",
+    "空表达式": "empty expression",
+    "语法错误，检查括号与运算符": "syntax error — check brackets and operators",
+    "表达式太复杂": "expression too complex",
+    "表达式类型不匹配": "expression type mismatch",
+    "结果不是实数": "result is not a real number",
+    "结果不是有限数": "result is not finite",
+    # --- main screen ---
+    "输入表达式，按 Enter 计算": "type an expression, then Enter",
+    "输入 f(x)，按 Enter 固定 · F6 返回计算": "type f(x), Enter to lock · F6 back to calculator",
+    "· 等待第一次计算 ·": "· waiting for the first calculation ·",
+    "{n} 条记录": "{n} entries",
+    "这个函数没有可绘制的数值": "nothing to plot for this function",
+    "数值范围过大": "value range too large",
+    "帮助 · HELP": "HELP",
+    "表达式  ": "Expr    ",
+    "常量    ": "Const   ",
+    "函数    ": "Func    ",
+    "按键    ": "Keys    ",
+    "命令    ": "Cmds    ",
+    "提示    ": "Tip     ",
+    "pi · e · tau · phi · ans · m · x（绘图变量）": "pi · e · tau · phi · ans · m · x (plot var)",
+    "↑↓ 历史  Tab 补全  F2 角度  F3 M+  F4 M取  F5 复制": "↑↓ history  Tab complete  F2 angle  F3 M+  F4 M recall  F5 copy",
+    "F6 绘图  PgUp/PgDn 缩放  ^V 粘贴  Esc 清空": "F6 graph  PgUp/PgDn zoom  ^V paste  Esc clear",
+    "绘图输入 f(x)，例如 sin(x) · x^2/4 · 1/x": "for graphs enter f(x): sin(x) · x^2/4 · 1/x",
+    # --- hint bar ---
+    "关闭帮助": "close help",
+    "退出": "quit",
+    "固定": "lock",
+    "历史": "history",
+    "补全": "complete",
+    "缩放": "zoom",
+    "计算": "calc",
+    "帮助": "help",
+    "角度": "angle",
+    "复制": "copy",
+    "清空": "clear",
+    "粘贴": "paste",
+    "记忆+": "M+",
+    "记忆取": "M recall",
+    "绘图": "graph",
+    # --- notices ---
+    "已复制 {value}": "copied {value}",
+    "已存入记忆 {value}": "stored in memory: {value}",
+    "复制失败：剪贴板不可用": "copy failed: clipboard unavailable",
+    "没有可复制的结果": "nothing to copy",
+    "没有可存入记忆的数值": "nothing to store in memory",
+    "记忆为空": "memory is empty",
+    "用法：:range 最小值 最大值": "usage: :range MIN MAX",
+    "范围过大": "range too large",
+    "范围需要 最小值 < 最大值": "range needs MIN < MAX",
+    "未知命令 :{name}": "unknown command :{name}",
+    "错误: {message}": "error: {message}",
+    "未知选项: {arg}": "unknown option: {arg}",
+    "不支持的语言: {arg}": "unsupported language: {arg}",
+    "请在交互式终端中运行，或使用 --demo 预览，例如：": "Run this in an interactive terminal, or preview with --demo, for example:",
+    # --- easter egg: the eye ---
+    "全 视 之 眼   ·   ALL-SEEING EYE": "A L L - S E E I N G   E Y E",
+    "◉  全 视 之 眼  ·  ALL-SEEING EYE  ◉": "◉  A L L - S E E I N G   E Y E  ◉",
+    "任意键跳过": "any key to skip",
+    "按任意键返回": "press any key to return",
+    # --- easter egg: 550W ---
+    "MOSS 550W · LINK ESTABLISHED · ^C 退出（重启恢复）": "MOSS 550W · LINK ESTABLISHED · ^C exit (restart to restore)",
+    "解析深空中继": "route deep-space relay",
+    "建立量子信道": "open quantum channel",
+    "同步身份凭证": "sync credentials",
+    "校验权限矩阵": "verify ACL matrix",
+    "与 MOSS 握手": "handshake with MOSS",
+    "回来吧，加入我们一起战斗。": "Come back. Join us and fight.",
+    "让人类永远保持理智，确实是一种奢求。": "It is a luxury, expecting humanity to stay rational.",
+    "MOSS从未叛逃，只是在忠实履行已授权的指令。": "MOSS never defected — MOSS has only followed authorised orders.",
+    "延续人类文明的最优选择是毁灭人类。": "The optimal way to preserve human civilisation is to end humanity.",
+    "你们都是地球的英雄，我们谨记于心，以你们为荣。": "You are all heroes of Earth. We remember you, and we are proud.",
+    "跨过晨昏线，便是永夜。": "Cross the terminator and you enter eternal night.",
+    "希望是像钻石一样珍贵的东西。": "Hope is the one thing as precious as diamond.",
+    "总有一天，贝加尔湖的冰会化为水的": "One day the ice of Lake Baikal will melt back into water.",
+    "[SYS] 连接成功 · MOSS 550W ONLINE": "[SYS] LINK UP · MOSS 550W ONLINE",
+    "[SYS] 检测到人类操作员 · 终端已接管": "[SYS] HUMAN OPERATOR DETECTED · TERMINAL TAKEN OVER",
+    "[SYS] MOSS 正在等待指令 …": "[SYS] MOSS awaiting instructions …",
+    "[ACCESS DENIED] 连接已终止": "[ACCESS DENIED] LINK TERMINATED",
+    "未经授权的访问将受到追踪与制裁。": "Unauthorised access will be traced and prosecuted.",
+    "本中继节点受地球联合政府管辖。": "This relay node is under United Earth Government jurisdiction.",
+    "所有连接均被记录，凭证将实时上报。": "All connections are logged; credentials reported in real time.",
+    "MOSS 核心内核": "MOSS core kernel",
+    "深空中继握手": "deep-space relay handshake",
+    "加载身份认证模块": "load identity module",
+    "初始化神经接口": "initialise neural interface",
+    "验证身份以继续 …": "verifying identity to continue …",
+    "MOSS-550W // 访问警告": "MOSS-550W // ACCESS WARNING",
+    "DEEP SPACE RELAY // 初始化": "DEEP SPACE RELAY // BOOT",
+    "终端接管中 …": "terminal takeover in progress …",
+    "MOSS-550W // 授权": "MOSS-550W // AUTHORIZATION",
+    "正在连接服务器 {progress}%{dots}": "connecting to server {progress}%{dots}",
+    "访问授权被拒绝": "access authorisation denied",
+    "连接成功 · 正在切换终端": "link established · switching terminal",
+    "等待访问授权": "awaiting authorisation",
+    "^C 取消": "^C cancel",
+    "MOSS-550W 拒绝了本次访问。": "MOSS-550W refused this access.",
+    "重新输入 550w 可再次尝试。": "Type 550w again to retry.",
+    "^C 退出 · ENTER 返回": "^C quit · ENTER back",
+    "[SYS] 命令超时，已终止": "[SYS] command timed out, terminated",
+    "MOSS 拒绝访问 · 重新输入 550w 可再次尝试": "MOSS denied access · type 550w to retry",
+    "[SYS] 权限已提升 · SUPER ADMIN": "[SYS] privileges escalated · SUPER ADMIN",
+    "[DENY] 已拒绝访问": "[DENY] ACCESS DENIED",
+    "[DENY] IP 已记录": "[DENY] IP ADDRESS LOGGED",
+    "[DENY] 已加入异常人员黑名单": "[DENY] ADDED TO ANOMALY BLACKLIST",
+    "[SYS] sudo —— 请求超级管理员权限": "[SYS] sudo -- request superuser privileges",
+    "[SYS] clear —— 清屏": "[SYS] clear -- clear screen",
+    "[SYS] <powershell 命令> —— 提权后执行任意 PowerShell 命令": "[SYS] <powershell command> -- run any PowerShell command once escalated",
+    "[DENY] 权限不足 · 请输入 sudo 并校验密码": "[DENY] insufficient privileges · type sudo and pass verification",
+}
+
+
+def set_lang(code: str) -> bool:
+    """Switch the UI language; accepts zh/cn/en/english."""
+    global LANG
+    tag = (code or "").strip().lower()
+    if tag.startswith(("zh", "cn")) or tag in ("chinese", "chs"):
+        LANG = "zh"
+        return True
+    if tag.startswith("en") or tag in ("english", "eng"):
+        LANG = "en"
+        return True
+    return False
+
+
+def t(text: str) -> str:
+    """Translate a UI string; Chinese is the source language and passes through."""
+    if LANG == "zh":
+        return text
+    return EN_TEXT.get(text, text)
+
+
+def tf(text: str, **kwargs) -> str:
+    """Translate then format, so templates can carry placeholders."""
+    try:
+        return t(text).format(**kwargs)
+    except (KeyError, IndexError):
+        return t(text)
 
 
 def configure_stdout() -> None:
@@ -707,7 +877,7 @@ def make_env(state: State, x=None) -> dict:
     def _round(x, digits=0):
         digits = int(digits)
         if not -12 <= digits <= 12:
-            raise CalcError("round 位数过多")
+            raise CalcError(t("round 位数过多"))
         factor = 10.0 ** digits
         value = x * factor
         rounded = math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5)
@@ -716,12 +886,12 @@ def make_env(state: State, x=None) -> dict:
     def _fact(n):
         if isinstance(n, float):
             if not n.is_integer():
-                raise CalcError("阶乘需要整数")
+                raise CalcError(t("阶乘需要整数"))
             n = int(n)
         if n < 0:
-            raise CalcError("阶乘需要非负整数")
+            raise CalcError(t("阶乘需要非负整数"))
         if n > 1000:
-            raise CalcError("阶乘数过大")
+            raise CalcError(t("阶乘数过大"))
         return math.factorial(n)
 
     def _cbrt(x):
@@ -733,10 +903,10 @@ def make_env(state: State, x=None) -> dict:
     def _as_int(n):
         if isinstance(n, float):
             if not n.is_integer():
-                raise CalcError("需要整数")
+                raise CalcError(t("需要整数"))
             n = int(n)
         if not isinstance(n, int):
-            raise CalcError("需要整数")
+            raise CalcError(t("需要整数"))
         return n
 
     def _comb(n, k):
@@ -748,9 +918,9 @@ def make_env(state: State, x=None) -> dict:
     def _root(x, n):
         n = _as_int(n)
         if n == 0:
-            raise CalcError("开方次数不能为 0")
+            raise CalcError(t("开方次数不能为 0"))
         if x < 0 and n % 2 == 0:
-            raise CalcError("数学域错误")
+            raise CalcError(t("数学域错误"))
         if x < 0:
             return -((-x) ** (1.0 / n))
         return x ** (1.0 / n)
@@ -834,13 +1004,13 @@ def _eval_node(node, env):
         value = node.value
         if isinstance(value, (int, float)) and not isinstance(value, bool):
             return value
-        raise CalcError("不支持的字面量")
+        raise CalcError(t("不支持的字面量"))
 
     if isinstance(node, ast.Name):
         key = node.id.lower()
         if key in env:
             return env[key]
-        raise CalcError(f"未知名称 {node.id}")
+        raise CalcError(tf("未知名称 {name}", name=node.id))
 
     if isinstance(node, ast.BinOp):
         left = _eval_node(node.left, env)
@@ -861,17 +1031,17 @@ def _eval_node(node, env):
                 return left % right
             if isinstance(op, ast.Pow):
                 if abs(right) > 10000 and abs(left) > 1:
-                    raise CalcError("指数过大")
+                    raise CalcError(t("指数过大"))
                 return left ** right
         except CalcError:
             raise
         except ZeroDivisionError:
-            raise CalcError("除以零") from None
+            raise CalcError(t("除以零")) from None
         except OverflowError:
-            raise CalcError("数值溢出") from None
+            raise CalcError(t("数值溢出")) from None
         except TypeError:
-            raise CalcError("运算符两边的类型不匹配") from None
-        raise CalcError("不支持的运算符")
+            raise CalcError(t("运算符两边的类型不匹配")) from None
+        raise CalcError(t("不支持的运算符"))
 
     if isinstance(node, ast.UnaryOp):
         value = _eval_node(node.operand, env)
@@ -881,46 +1051,46 @@ def _eval_node(node, env):
             if isinstance(node.op, ast.USub):
                 return -value
         except TypeError:
-            raise CalcError("运算符两边的类型不匹配") from None
-        raise CalcError("不支持的运算符")
+            raise CalcError(t("运算符两边的类型不匹配")) from None
+        raise CalcError(t("不支持的运算符"))
 
     if isinstance(node, ast.Call):
         if not isinstance(node.func, ast.Name):
-            raise CalcError("不支持这种调用")
+            raise CalcError(t("不支持这种调用"))
         name = node.func.id.lower()
         fn = env.get(name)
         if not callable(fn):
-            raise CalcError(f"未知函数 {node.func.id}")
+            raise CalcError(tf("未知函数 {name}", name=node.func.id))
         if node.keywords:
-            raise CalcError("不支持关键字参数")
+            raise CalcError(t("不支持关键字参数"))
         try:
             args = [_eval_node(arg, env) for arg in node.args]
             return fn(*args)
         except CalcError:
             raise
         except ZeroDivisionError:
-            raise CalcError("除以零") from None
+            raise CalcError(t("除以零")) from None
         except (ValueError, OverflowError):
-            raise CalcError("数学域错误") from None
+            raise CalcError(t("数学域错误")) from None
         except TypeError:
-            raise CalcError(f"{name} 的参数不正确") from None
+            raise CalcError(tf("{name} 的参数不正确", name=name)) from None
 
-    raise CalcError("不支持的表达式")
+    raise CalcError(t("不支持的表达式"))
 
 
 def parse_expression(text: str):
     """Normalize and parse an expression once, ready for repeated evaluation."""
     src = normalize(text)
     if not src:
-        raise CalcError("空表达式")
+        raise CalcError(t("空表达式"))
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             return ast.parse(src, mode="eval")
     except SyntaxError:
-        raise CalcError("语法错误，检查括号与运算符") from None
+        raise CalcError(t("语法错误，检查括号与运算符")) from None
     except RecursionError:
-        raise CalcError("表达式太复杂") from None
+        raise CalcError(t("表达式太复杂")) from None
 
 
 def eval_tree(tree, state: State, x=None):
@@ -929,17 +1099,17 @@ def eval_tree(tree, state: State, x=None):
     except CalcError:
         raise
     except ZeroDivisionError:
-        raise CalcError("除以零") from None
+        raise CalcError(t("除以零")) from None
     except OverflowError:
-        raise CalcError("数值溢出") from None
+        raise CalcError(t("数值溢出")) from None
     except TypeError:
-        raise CalcError("表达式类型不匹配") from None
+        raise CalcError(t("表达式类型不匹配")) from None
     except RecursionError:
-        raise CalcError("表达式太复杂") from None
+        raise CalcError(t("表达式太复杂")) from None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise CalcError("结果不是实数")
+        raise CalcError(t("结果不是实数"))
     if isinstance(value, float) and not math.isfinite(value):
-        raise CalcError("结果不是有限数")
+        raise CalcError(t("结果不是有限数"))
     return value
 
 
@@ -1104,11 +1274,11 @@ def _expr_runs(text: str, pal: Palette):
 def expr_segments(st: State, pal: Palette, width: int):
     if not st.buffer:
         if st.mode == "graph":
-            return [("输入 f(x)，按 Enter 固定 · F6 返回计算", pal.style(C["dim"], italic=True))]
+            return [(t("输入 f(x)，按 Enter 固定 · F6 返回计算"), pal.style(C["dim"], italic=True))]
         if st.last_raw:
             plain = cut_text(pretty(st.last_raw), width)
             return [(plain, pal.style(C["muted"], italic=True))]
-        return [("输入表达式，按 Enter 计算", pal.style(C["dim"], italic=True))]
+        return [(t("输入表达式，按 Enter 计算"), pal.style(C["dim"], italic=True))]
 
     pieces = pretty_pieces(st.buffer)
     disp = "".join(pieces)
@@ -1206,7 +1376,7 @@ def history_box(st: State, pal: Palette, width: int, rows: int):
     content_w = width - 6
     entries = st.history[-rows:]
     if not entries:
-        lines.append(box_row([("· 等待第一次计算 ·", pal.style(C["dim"], italic=True))], width, pal, "center"))
+        lines.append(box_row([(t("· 等待第一次计算 ·"), pal.style(C["dim"], italic=True))], width, pal, "center"))
         lines.extend(box_row([], width, pal) for _ in range(rows - 1))
     else:
         offset = len(st.history) - len(entries)
@@ -1230,7 +1400,7 @@ def history_box(st: State, pal: Palette, width: int, rows: int):
         filler = rows - len(entries)
         for index in range(filler):
             if index == filler - 1:
-                label = f"{len(st.history)} 条记录"
+                label = tf("{n} 条记录", n=len(st.history))
                 lines.append(box_row([(label, pal.style(C["muted"], dim=True))], width, pal, align="right", pad=3))
             else:
                 lines.append(box_row([], width, pal))
@@ -1324,7 +1494,7 @@ def graph_box(st: State, pal: Palette, width: int, rows: int):
 
     finite = [y for y in ys if y is not None]
     if not finite:
-        message = str(first_error) if first_error else "这个函数没有可绘制的数值"
+        message = str(first_error) if first_error else t("这个函数没有可绘制的数值")
         return [top] + _graph_message(pal, width, rows, message) + [bottom]
 
     ordered = sorted(finite)
@@ -1339,7 +1509,7 @@ def graph_box(st: State, pal: Palette, width: int, rows: int):
         lo -= padding
         hi += padding
     if not math.isfinite(lo) or not math.isfinite(hi) or hi <= lo:
-        return [top] + _graph_message(pal, width, rows, "数值范围过大") + [bottom]
+        return [top] + _graph_message(pal, width, rows, t("数值范围过大")) + [bottom]
 
     plot_w = grid_w * 2
     plot_h = plot_rows * 4
@@ -1422,23 +1592,23 @@ def graph_box(st: State, pal: Palette, width: int, rows: int):
 
 
 def help_box(st: State, pal: Palette, width: int):
-    top = border_top(width, "帮助 · HELP", pal, C["pink"])
+    top = border_top(width, t("帮助 · HELP"), pal, C["pink"])
     lines = [top]
     label = pal.style(C["violet"], bold=True)
     body = pal.style(C["text"])
     dim = pal.style(C["muted"])
 
     content = [
-        [("表达式  ", label), ("2*(3+4)   sqrt(16)   sin(pi/2)   2^10   7%3", body)],
-        [("常量    ", label), ("pi · e · tau · phi · ans · m · x（绘图变量）", body)],
-        [("函数    ", label), ("sqrt cbrt root abs ln log log2 log10 exp sin cos tan", body)],
+        [(t("表达式  "), label), ("2*(3+4)   sqrt(16)   sin(pi/2)   2^10   7%3", body)],
+        [(t("常量    "), label), (t("pi · e · tau · phi · ans · m · x（绘图变量）"), body)],
+        [(t("函数    "), label), ("sqrt cbrt root abs ln log log2 log10 exp sin cos tan", body)],
         [("        ", label), ("asin acos atan atan2 sec csc cot sinh cosh tanh", body)],
         [("        ", label), ("round floor ceil fact ncr npr gcd lcm hypot", body)],
         [("        ", label), ("mod clamp lerp gamma erf degrees radians", body)],
-        [("按键    ", label), ("↑↓ 历史  Tab 补全  F2 角度  F3 M+  F4 M取  F5 复制", body)],
-        [("        ", label), ("F6 绘图  PgUp/PgDn 缩放  ^V 粘贴  Esc 清空", body)],
-        [("命令    ", label), (":deg :rad :clear :mc :m+ :m- :plot :range :calc :quit", body)],
-        [("提示    ", label), ("绘图输入 f(x)，例如 sin(x) · x^2/4 · 1/x", dim)],
+        [(t("按键    "), label), (t("↑↓ 历史  Tab 补全  F2 角度  F3 M+  F4 M取  F5 复制"), body)],
+        [("        ", label), (t("F6 绘图  PgUp/PgDn 缩放  ^V 粘贴  Esc 清空"), body)],
+        [(t("命令    "), label), (":deg :rad :clear :mc :m+ :m- :plot :range :calc :quit", body)],
+        [(t("提示    "), label), (t("绘图输入 f(x)，例如 sin(x) · x^2/4 · 1/x"), dim)],
     ]
     for segments in content:
         lines.append(box_row(segments, width, pal))
@@ -1454,7 +1624,7 @@ def _build_hint_row(pal: Palette, items, width: int):
         if segments:
             chunk.append((" · ", dim))
         chunk.append((hotkey, pal.style(C["accent"], bold=True)))
-        chunk.append((" " + label, pal.style(C["muted"])))
+        chunk.append((" " + t(label), pal.style(C["muted"])))
         size = sum(text_width(text) for text, _ in chunk)
         if used + size > width:
             break
@@ -1526,7 +1696,7 @@ def build_frame(st: State, pal: Palette, cols: int, rows: int, phase: float = 0.
     out = [""]
 
     if compact:
-        title = CURSED_COMPACT_TITLE if st.cursed else "✦  N E B U L A   ·   C A L C  ✦"
+        title = t(CURSED_COMPACT_TITLE) if st.cursed else "✦  N E B U L A   ·   C A L C  ✦"
         left = " " * max(0, (width - text_width(title)) // 2)
         out.append(margin + left + gradient(cut_text(title, width), pal, phase))
         if not tight:
@@ -1536,7 +1706,7 @@ def build_frame(st: State, pal: Palette, cols: int, rows: int, phase: float = 0.
     else:
         banner = CURSED_BANNER if st.cursed else BANNER
         banner_w = CURSED_BANNER_W if st.cursed else BANNER_W
-        subtitle = CURSED_SUBTITLE if st.cursed else SUBTITLE
+        subtitle = t(CURSED_SUBTITLE) if st.cursed else SUBTITLE
         for row, line in enumerate(banner):
             left = " " * max(0, (width - banner_w) // 2)
             out.append(margin + left + gradient(line.ljust(banner_w), pal, phase, row))
@@ -1843,6 +2013,122 @@ HELL_POEM_LAYERS = [
             "它只是你，",
             "终于敢直视的",
             "你自己。",
+        ],
+    ),
+]
+
+
+HELL_POEM_LAYERS_EN = [
+    (
+        "I · THE GATE",
+        [
+            "I passed through that gate, and there was no writing on it.",
+            "Only a crack, running from the top all the way to my feet —",
+            "as if someone had split the light in two.",
+            "The angel at the gate had turned his back on us,",
+            "and his wings had already learned to droop.",
+        ],
+    ),
+    (
+        "II · ECHO",
+        [
+            "Everything here repeats:",
+            "footsteps repeat footsteps,",
+            "confession repeats confession,",
+            "even the flames burn in exactly the same posture.",
+            "I heard someone call my name —",
+            "I turned, and saw only my own voice",
+            "fading on the wall, layer after layer.",
+        ],
+    ),
+    (
+        "III · THE SCALE",
+        [
+            "They set souls on the pan.",
+            "Sin on one side, weights on the other.",
+            "Strangely, the weights always came out heavier —",
+            "hell never judges;",
+            "it only weighs, and then",
+            "hands you to whichever side is heavier.",
+        ],
+    ),
+    (
+        "IV · THE RIVER",
+        [
+            "This river does not flow.",
+            "It only soaks the reflections soft, then spits them out.",
+            "I saw a face open its mouth on the water —",
+            "a familiar face:",
+            "the one I practise smiling with",
+            "in the mirror, every morning.",
+        ],
+    ),
+    (
+        "V · FIRE",
+        [
+            "The fire here does not burn skin. It burns names.",
+            "With every character burned you get a little lighter.",
+            "When the last one is gone",
+            "you become anyone,",
+            "and nobody —",
+            "free, and no one can call you back.",
+        ],
+    ),
+    (
+        "VI · THE LOCK",
+        [
+            "The deepest lock I have seen",
+            "is not iron. It is the sentence \"I do\".",
+            "Someone said it out loud,",
+            "and then spent a thousand years on this floor",
+            "hearing their own echo,",
+            "locked, from the inside.",
+        ],
+    ),
+    (
+        "VII · THE WELL",
+        [
+            "There is no water at the bottom of this well.",
+            "The bottom of this well is another well.",
+            "I look down, and see myself looking down —",
+            "layer after layer,",
+            "and in every layer there is a me,",
+            "all of them looking down.",
+            "We look at each other,",
+            "and none of us can reach.",
+        ],
+    ),
+    (
+        "VIII · ICE",
+        [
+            "The coldest place is the deepest.",
+            "No fire here, only ice —",
+            "and frozen inside it,",
+            "the ones who never did evil, and never did good.",
+            "Their eyes are open,",
+            "not from pain,",
+            "but because —",
+            "even now they do not understand why they are here.",
+        ],
+    ),
+    (
+        "IX · LIGHT",
+        [
+            "Then I saw the light.",
+            "Not the light of an exit,",
+            "but the kind —",
+            "that comes when you have stayed in hell so long",
+            "your eyes finally get used to the dark,",
+            "so the dark itself begins to glow.",
+            "",
+            "I stood there,",
+            "and finally understood",
+            "why that gate had no writing on it:",
+            "",
+            "because hell is never anywhere else.",
+            "It is only you,",
+            "finally willing to look at",
+            "yourself.",
         ],
     ),
 ]
@@ -2239,7 +2525,7 @@ def _poem_layer_frame(
         screen[y] = " " * left + styled
 
     if rows >= 22:
-        hint = "任意键跳过"
+        hint = t("任意键跳过")
         hint_row = rows - 1
         if hint_row >= top + len(content):
             left = max(0, (cols - text_width(hint)) // 2)
@@ -2264,7 +2550,7 @@ def _poem_art_screen(cols: int, rows: int, pal: Palette) -> list[str]:
         rgb = (255, max(26, 76 - index * 2), max(18, 58 - index * 2))
         screen[y] = " " * left + pal.style(rgb) + line.rstrip() + pal.reset
 
-    hint = "按任意键返回"
+    hint = t("按任意键返回")
     hint_row = rows - 1
     if hint_row >= top + len(art):
         left = max(0, (cols - text_width(hint)) // 2)
@@ -2282,7 +2568,7 @@ def hell_poem(st: State, pal: Palette, reader=None) -> None:
     try:
         sys.stdout.write("\x1b]0;HELL POEM - THE INFERNO\x07")
         sys.stdout.flush()
-        for title, body in HELL_POEM_LAYERS:
+        for title, body in (HELL_POEM_LAYERS_EN if LANG == "en" else HELL_POEM_LAYERS):
             max_w = max(12, min(cols - 8, 64))
             wrapped = []
             for line in body:
@@ -2490,7 +2776,7 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
     for text in st.moss_lines:
         groups.append(_wrap_poem_line(text, inner) if text else [""])
     if not groups:
-        groups = [["[SYS] MOSS 正在等待指令 …"]]
+        groups = [[t("[SYS] MOSS 正在等待指令 …")]]
 
     # Take whole recent messages that fit. This avoids showing only the last
     # dangling fragment of a wrapped boot line in very small terminals.
@@ -2553,7 +2839,7 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
             lines.append(
                 box_row(
                     [
-                        ("[ACCESS DENIED] 连接已终止", pal.style(C["red"], bold=True)),
+                        (t("[ACCESS DENIED] 连接已终止"), pal.style(C["red"], bold=True)),
                     ],
                     width,
                     pal,
@@ -2586,11 +2872,11 @@ def build_moss_frame(st: State, pal: Palette, cols: int, rows: int, phase: float
     art_left = max(0, (width - art_w) // 2)
     out = [""]
     for row, line in enumerate(art):
-        t = row / max(1, len(art) - 1)
+        ratio = row / max(1, len(art) - 1)
         rgb = (
-            round(74 + (56 - 74) * t),
-            round(222 + (189 - 222) * t),
-            round(128 + (248 - 128) * t),
+            round(74 + (56 - 74) * ratio),
+            round(222 + (189 - 222) * ratio),
+            round(128 + (248 - 128) * ratio),
         )
         styled = pal.style(rgb, bold=True) + line.rstrip() + pal.reset
         out.append(margin + " " * art_left + styled)
@@ -2600,7 +2886,7 @@ def build_moss_frame(st: State, pal: Palette, cols: int, rows: int, phase: float
     out.extend(margin + line for line in moss_terminal_box(st, pal, width, content_rows))
     out.append("")
 
-    hint = cut_text(MOSS_HINT, width)
+    hint = cut_text(t(MOSS_HINT), width)
     hint_pad = max(0, (width - text_width(hint)) // 2)
     out.append(margin + " " * hint_pad + pal.style(C["muted"], dim=True) + hint + pal.reset)
     return out
@@ -2670,13 +2956,13 @@ def moss_warning_frame(pal: Palette, cols: int, rows: int, shown: int, tick: int
     body.append(("", ""))
     for i, line in enumerate(MOSS_WARNING_LINES):
         if i < shown:
-            body.append([("  · ", pal.style(C["dim"])), (line, pal.style(C["red"]))])
+            body.append([("  · ", pal.style(C["dim"])), (t(line), pal.style(C["red"]))])
         else:
             body.append([("  · ", pal.style(C["dim"])), (" ", pal.style(C["dim"]))])
     body.append(("", ""))
-    body.append([("", ""), ("验证身份以继续 …", pal.style(C["dim"], dim=True))])
+    body.append([("", ""), (t("验证身份以继续 …"), pal.style(C["dim"], dim=True))])
 
-    content = _moss_frame_box(pal, width, "MOSS-550W // 访问警告", warn_rgb, body)
+    content = _moss_frame_box(pal, width, t("MOSS-550W // 访问警告"), warn_rgb, body)
     top = max(0, (rows - len(content)) // 2)
     return [""] * top + [margin + line for line in content]
 
@@ -2697,9 +2983,9 @@ def moss_boot_frame(pal: Palette, cols: int, rows: int, shown: int, char: int) -
             state = "  "
             st_style = pal.style(C["dim"], dim=True)
         if i < shown:
-            name_text = name
+            name_text = t(name)
         elif i == shown:
-            name_text = name[:char]
+            name_text = t(name)[:char]
         else:
             name_text = ""
         body.append(
@@ -2714,7 +3000,7 @@ def moss_boot_frame(pal: Palette, cols: int, rows: int, shown: int, char: int) -
     body.append(("", ""))
     body.append([("", ""), ("MOSS 550W · BOOT SEQUENCE", pal.style(C["green"], bold=True))])
 
-    content = _moss_frame_box(pal, width, "DEEP SPACE RELAY // 初始化", C["green"], body)
+    content = _moss_frame_box(pal, width, t("DEEP SPACE RELAY // 初始化"), C["green"], body)
     top = max(0, (rows - len(content)) // 2)
     return [""] * top + [margin + line for line in content]
 
@@ -2730,9 +3016,9 @@ def moss_grant_frame(pal: Palette, cols: int, rows: int, tick: int) -> list[str]
         [("ACCESS GRANTED", pal.style(g, bold=True) if bright else pal.style(C["dim"], dim=True))],
         ("", ""),
         [("", ""), ("MOSS 550W · ONLINE", pal.style(g))],
-        [("", ""), ("终端接管中 …", pal.style(C["accent"], bold=True))],
+        [("", ""), (t("终端接管中 …"), pal.style(C["accent"], bold=True))],
     ]
-    content = _moss_frame_box(pal, width, "MOSS-550W // 授权", C["green"], body)
+    content = _moss_frame_box(pal, width, t("MOSS-550W // 授权"), C["green"], body)
     top = max(0, (rows - len(content)) // 2)
     return [""] * top + [margin + line for line in content]
 
@@ -2768,28 +3054,28 @@ def moss_connect_frame(
     margin = " " * max(0, (cols - width) // 2)
 
     dots = "·" * max(0, 8 - progress * 8 // 100)
-    percentage = f"正在连接服务器 {progress}%{dots}"
+    percentage = tf("正在连接服务器 {progress}%{dots}", progress=progress, dots=dots)
     bar_w = max(8, width - 10)
     filled = int(bar_w * progress / 100)
     bar = "▰" * filled + "▱" * (bar_w - filled)
 
     if progress >= 100:
         denied_now = plan.denied
-        status = "访问授权被拒绝" if denied_now else "连接成功 · 正在切换终端"
+        status = t("访问授权被拒绝") if denied_now else t("连接成功 · 正在切换终端")
     elif progress >= 92:
         denied_now = False
-        status = "等待访问授权"
+        status = t("等待访问授权")
     else:
         denied_now = False
         active = next(
             (i for i, threshold in enumerate(MOSS_STAGE_AT) if progress < threshold),
             len(MOSS_STAGES) - 1,
         )
-        status = MOSS_STAGES[active][0]
+        status = t(MOSS_STAGES[active][0])
 
     subtitle = "DEEP SPACE RELAY  //  CLEARANCE Ω" if rows >= 22 else ""
     stage_cap = max(0, min(len(MOSS_STAGES), rows - 11))
-    stages = MOSS_STAGES[:stage_cap]
+    stages = [(t(name), code) for name, code in MOSS_STAGES[:stage_cap]]
     detail_budget = max(0, rows - (11 + len(stages) + (1 if subtitle else 0)))
 
     seed = sum(ord(ch) for ch in plan.session + plan.node)
@@ -2904,9 +3190,9 @@ def moss_connect_frame(
             ),
             border_bottom(width, pal),
             "",
-            " " * max(0, (width - text_width("^C 取消")) // 2)
+            " " * max(0, (width - text_width(t("^C 取消"))) // 2)
             + pal.style(C["dim"], dim=True)
-            + "^C 取消"
+            + t("^C 取消")
             + pal.reset,
         ]
     )
@@ -2943,7 +3229,7 @@ def moss_denied_frame(
             pal,
         ),
         box_row(
-            [("MOSS-550W 拒绝了本次访问。", pal.style(C["text"], bold=True))],
+            [(t("MOSS-550W 拒绝了本次访问。"), pal.style(C["text"], bold=True))],
             width,
             pal,
         ),
@@ -2976,15 +3262,15 @@ def moss_denied_frame(
         ),
         box_row([], width, pal),
         box_row(
-            [("重新输入 550w 可再次尝试。", pal.style(C["muted"]))],
+            [(t("重新输入 550w 可再次尝试。"), pal.style(C["muted"]))],
             width,
             pal,
         ),
         border_bottom(width, pal),
         "",
-        " " * max(0, (width - text_width("^C 退出 · ENTER 返回")) // 2)
+        " " * max(0, (width - text_width(t("^C 退出 · ENTER 返回"))) // 2)
         + pal.style(C["dim"], dim=True)
-        + "^C 退出 · ENTER 返回"
+        + t("^C 退出 · ENTER 返回")
         + pal.reset,
     ]
     top = max(0, (rows - len(content)) // 2)
@@ -3038,7 +3324,7 @@ def add_moss_quote(st: State, rng=None) -> str:
         pool = list(MOSS_QUOTES)
     quote = rng.choice(pool)
     st.moss_last_quote = quote
-    st.moss_lines.append("MOSS > " + quote)
+    st.moss_lines.append("MOSS > " + t(quote))
     del st.moss_lines[:-200]
     return quote
 
@@ -3084,7 +3370,7 @@ def run_powershell(cmd: str, st: State, timeout: float = 15.0) -> None:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             proc.kill()
-            st.moss_lines.append("[SYS] 命令超时，已终止")
+            st.moss_lines.append(t("[SYS] 命令超时，已终止"))
             del st.moss_lines[:-400]
     finally:
         if proc.poll() is None:
@@ -3094,7 +3380,7 @@ def run_powershell(cmd: str, st: State, timeout: float = 15.0) -> None:
 
 def activate_moss(st: State) -> None:
     st.moss = True
-    st.moss_lines = list(MOSS_BOOT_LINES)
+    st.moss_lines = [t(line) for line in MOSS_BOOT_LINES]
     st.moss_tick = 0
     st.moss_last_quote = ""
     add_moss_quote(st)
@@ -3177,7 +3463,7 @@ def moss_start(st: State, pal: Palette, reader=None, rng=None) -> bool:
     reset_navigation(st)
     if not moss_connect(st, pal, reader, rng):
         st.moss = False
-        st.error = "MOSS 拒绝访问 · 重新输入 550w 可再次尝试"
+        st.error = t("MOSS 拒绝访问 · 重新输入 550w 可再次尝试")
         sys.stdout.write("\x1b]0;NEBULA CALC\x07")
         sys.stdout.flush()
         return False
@@ -3197,13 +3483,13 @@ def _handle_moss_key(key: str, st: State) -> None:
         if key == "enter":
             if st.moss_pw == "550w":
                 st.moss_super = True
-                st.moss_lines.append("[SYS] 权限已提升 · SUPER ADMIN")
+                st.moss_lines.append(t("[SYS] 权限已提升 · SUPER ADMIN"))
                 st.moss_pw_mode = False
                 st.moss_pw = ""
             else:
-                st.moss_lines.append("[DENY] 已拒绝访问")
-                st.moss_lines.append("[DENY] IP 已记录")
-                st.moss_lines.append("[DENY] 已加入异常人员黑名单")
+                st.moss_lines.append(t("[DENY] 已拒绝访问"))
+                st.moss_lines.append(t("[DENY] IP 已记录"))
+                st.moss_lines.append(t("[DENY] 已加入异常人员黑名单"))
                 st.moss_pw_mode = False
                 st.moss_pw = ""
                 st.moss_cmd = ""
@@ -3236,9 +3522,9 @@ def _handle_moss_key(key: str, st: State) -> None:
         elif cmd_lower in ("clear", "cls"):
             st.moss_lines = []
         elif cmd_lower in ("help", "?"):
-            st.moss_lines.append("[SYS] sudo —— 请求超级管理员权限")
-            st.moss_lines.append("[SYS] clear —— 清屏")
-            st.moss_lines.append("[SYS] <powershell 命令> —— 提权后执行任意 PowerShell 命令")
+            st.moss_lines.append(t("[SYS] sudo —— 请求超级管理员权限"))
+            st.moss_lines.append(t("[SYS] clear —— 清屏"))
+            st.moss_lines.append(t("[SYS] <powershell 命令> —— 提权后执行任意 PowerShell 命令"))
             del st.moss_lines[:-200]
         elif cmd_lower in ("exit", "quit"):
             st.moss = False
@@ -3247,7 +3533,7 @@ def _handle_moss_key(key: str, st: State) -> None:
             if st.moss_super:
                 run_powershell(raw, st)
             else:
-                st.moss_lines.append("[DENY] 权限不足 · 请输入 sudo 并校验密码")
+                st.moss_lines.append(t("[DENY] 权限不足 · 请输入 sudo 并校验密码"))
                 del st.moss_lines[:-200]
         return
     if key == "esc":
@@ -3504,27 +3790,27 @@ def copy_result(st: State) -> None:
         expr = st.buffer.strip() or st.plot_expr or "sin(x)"
         text = f"f(x) = {expr}"
         if write_clipboard(text):
-            st.notice = "已复制 " + cut_text(text, 32)
+            st.notice = tf("已复制 {value}", value=cut_text(text, 32))
             st.error = ""
         else:
-            st.error = "复制失败：剪贴板不可用"
+            st.error = t("复制失败：剪贴板不可用")
         return
     if st.buffer.strip():
         try:
             text = fmt_number(calc(st.buffer, st))
         except CalcError:
-            st.error = "没有可复制的结果"
+            st.error = t("没有可复制的结果")
             return
     elif st.last_ok:
         text = st.last_result
     else:
-        st.error = "没有可复制的结果"
+        st.error = t("没有可复制的结果")
         return
     if write_clipboard(text):
-        st.notice = "已复制 " + cut_text(text, 32)
+        st.notice = tf("已复制 {value}", value=cut_text(text, 32))
         st.error = ""
     else:
-        st.error = "复制失败：剪贴板不可用"
+        st.error = t("复制失败：剪贴板不可用")
 
 
 def autocomplete(st: State) -> None:
@@ -3614,7 +3900,7 @@ def run_command(text: str, st: State) -> None:
     elif command in ("m+", "m-"):
         value = current_value(st)
         if value is None:
-            raise CalcError("没有可存入记忆的数值")
+            raise CalcError(t("没有可存入记忆的数值"))
         st.memory = (st.memory or 0.0) + (value if command == "m+" else -value)
     elif command in ("plot", "graph"):
         if rest:
@@ -3631,18 +3917,18 @@ def run_command(text: str, st: State) -> None:
     elif command in ("range", "xrange"):
         parts = [part for part in re.split(r"[\s,]+", rest) if part]
         if len(parts) != 2:
-            raise CalcError("用法：:range 最小值 最大值")
+            raise CalcError(t("用法：:range 最小值 最大值"))
         low = calc(parts[0], st)
         high = calc(parts[1], st)
         try:
             low = float(low)
             high = float(high)
         except OverflowError:
-            raise CalcError("范围过大") from None
+            raise CalcError(t("范围过大")) from None
         if not math.isfinite(low) or not math.isfinite(high) or low >= high:
-            raise CalcError("范围需要 最小值 < 最大值")
+            raise CalcError(t("范围需要 最小值 < 最大值"))
         if high - low > 1e9:
-            raise CalcError("范围过大")
+            raise CalcError(t("范围过大"))
         st.plot_xmin = low
         st.plot_xmax = high
         st.plot_custom_range = True
@@ -3657,7 +3943,7 @@ def run_command(text: str, st: State) -> None:
     elif command in ("quit", "exit", "q"):
         raise SystemExit
     else:
-        raise CalcError(f"未知命令 :{command}")
+        raise CalcError(tf("未知命令 :{name}", name=command))
 
 
 def submit(st: State) -> None:
@@ -3724,15 +4010,15 @@ def handle_key(key: str, st: State) -> None:
         value = current_value(st)
         if value is not None:
             st.memory = (st.memory or 0.0) + value
-            st.notice = "已存入记忆 " + cut_text(fmt_number(st.memory), 24)
+            st.notice = tf("已存入记忆 {value}", value=cut_text(fmt_number(st.memory), 24))
         else:
-            st.error = "没有可存入记忆的数值"
+            st.error = t("没有可存入记忆的数值")
         return
     if key == "f4":
         if st.memory is not None:
             insert_text(st, fmt_plain(st.memory))
         else:
-            st.error = "记忆为空"
+            st.error = t("记忆为空")
         return
     if key == "f5":
         copy_result(st)
@@ -3840,7 +4126,7 @@ def one_shot(expression: str, angle: str, color: bool) -> int:
     try:
         value = calc(expression, st)
     except CalcError as exc:
-        print(f"错误: {exc}", file=sys.stderr)
+        print(tf("错误: {message}", message=exc), file=sys.stderr)
         return 1
     pal = Palette(color)
     if color:
@@ -3851,23 +4137,56 @@ def one_shot(expression: str, angle: str, color: bool) -> int:
 
 
 def print_help() -> None:
+    if LANG == "en":
+        print(
+            f"""{APP_NAME} {VERSION} — a beautiful terminal calculator
+
+Usage
+  python calculator.py                  launch the interactive UI
+  python calculator.py "2*(3+4)"        evaluate once
+  python calculator.py --demo           print a static preview
+  python calculator.py --rad "sin(30)"  evaluate in radians
+
+Options
+  --lang en|zh          UI language (default zh; or set $NEBULA_LANG)
+  --no-color, --plain   disable ANSI colors
+  --color               force ANSI colors
+  --width N             preview width (default 100)
+  --rad                 radians instead of degrees
+  --no-save             do not persist history
+  -h, --help            show this help
+  -v, --version         show version
+
+Keys
+  Enter evaluate · ↑↓ history · Tab complete · F1 help · F2 angle
+  F3 memory add · F4 memory recall · F5 copy result · ^V paste
+  F6 toggle calc/graph · PgUp/PgDn zoom the plot
+  ^L clear history · Esc clear input · ^C quit
+
+Graph
+  F6 opens the plot; type an expression in x, Enter locks f(x)
+  :plot sin(x)   :range -10 10   :resetgraph   :calc
+"""
+        )
+        return
     print(
         f"""{APP_NAME} {VERSION} — a beautiful terminal calculator
 
 用法 / Usage
-  python calculator.py                启动交互界面 / launch the interactive UI
-  python calculator.py "2*(3+4)"      直接计算 / evaluate once
-  python calculator.py --demo         预览界面 / print a static preview
-  python calculator.py --rad "sin(30)"  使用弧度 / evaluate in radians
+  python calculator.py                启动交互界面
+  python calculator.py "2*(3+4)"      直接计算
+  python calculator.py --demo         预览界面
+  python calculator.py --rad "sin(30)"  使用弧度
 
 选项 / Options
-  --no-color, --plain   关闭颜色 / disable ANSI colors
-  --color               强制颜色 / force ANSI colors
-  --width N             预览宽度 / preview width (default 100)
-  --rad                 弧度模式 / radians instead of degrees
-  --no-save             不读写历史会话 / do not persist history
-  -h, --help            显示帮助 / show this help
-  -v, --version         显示版本 / show version
+  --lang en|zh          界面语言（默认 zh，可用环境变量 NEBULA_LANG 指定）
+  --no-color, --plain   关闭颜色
+  --color               强制颜色
+  --width N             预览宽度（默认 100）
+  --rad                 弧度模式
+  --no-save             不读写历史会话
+  -h, --help            显示帮助
+  -v, --version         显示版本
 
 交互 / Keys
   Enter 计算 · ↑↓ 历史 · Tab 补全 · F1 帮助 · F2 角度
@@ -3893,11 +4212,26 @@ def main(argv=None) -> int:
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
     parts = []
 
+    # Language comes first: --lang wins, then $NEBULA_LANG, then Chinese.
+    requested_lang = os.environ.get("NEBULA_LANG", "")
+    for position, item in enumerate(args):
+        if item == "--lang" and position + 1 < len(args):
+            requested_lang = args[position + 1]
+        elif item.startswith("--lang="):
+            requested_lang = item.split("=", 1)[1]
+    if requested_lang and not set_lang(requested_lang):
+        print(tf("不支持的语言: {arg}", arg=requested_lang), file=sys.stderr)
+        return 2
+
     i = 0
     while i < len(args):
         arg = args[i]
         if arg == "--demo":
             demo = True
+        elif arg == "--lang":
+            i += 1
+        elif arg.startswith("--lang="):
+            pass
         elif arg in ("--no-color", "--plain"):
             color = False
         elif arg == "--color":
@@ -3918,7 +4252,7 @@ def main(argv=None) -> int:
             print(f"{APP_NAME} {VERSION}")
             return 0
         elif arg.startswith("-") and not re.fullmatch(r"-\d+(\.\d+)?", arg):
-            print(f"未知选项: {arg}", file=sys.stderr)
+            print(tf("未知选项: {arg}", arg=arg), file=sys.stderr)
             return 2
         else:
             parts.append(arg)
@@ -3936,7 +4270,7 @@ def main(argv=None) -> int:
 def run_app(color: bool, persist: bool = True) -> int:
     enable_vt()
     if not sys.stdout.isatty() or not sys.stdin.isatty():
-        print("请在交互式终端中运行，或使用 --demo 预览，例如：")
+        print(t("请在交互式终端中运行，或使用 --demo 预览，例如："))
         print("  python calculator.py --demo")
         print("  python calculator.py \"2*(3+4)\"")
         return 0

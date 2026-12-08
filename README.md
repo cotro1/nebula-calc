@@ -1,6 +1,8 @@
 # ✦ NEBULA CALC
 
-一个“卷画面”的终端计算器：真彩色渐变横幅、圆角面板、实时结果、历史记录、记忆键、度数/弧度切换、盲文点阵函数图像、剪贴板与跨会话历史，全部在一个纯 Python 单文件里。
+[简体中文](README.zh.md) · **English**
+
+A terminal calculator that cares far too much about how it looks: a true-colour gradient banner, rounded panels, live results, history, memory keys, DEG/RAD switching, braille-dot function plots, clipboard support and cross-session history — all in one dependency-free Python file.
 
 ```
                             ██████╗ █████╗ ██╗      ██████╗
@@ -9,7 +11,7 @@
                            ██║     ██╔══██║██║     ██║
                            ╚██████╗██║  ██║███████╗╚██████╗
                             ╚═════╝╚═╝  ╚═╝╚══════╝ ╚═════╝
-                 p r e c i s i o n   ·   t e r m i n a l   ·   c a l c
+                       p r e c i s i o n   ·   t e r m i n a l   ·   c a l c
 
 ╭───────────────────────────────────── EXPRESSION ─────────────────────────────────────╮
 │                                                                       DEG · M 12.5   │
@@ -23,69 +25,78 @@
 │    2 sin(π÷2)                                                                   = 1  │
 │    3 2^10                                                                   = 1,024  │
 │    4 (12+8)×3                                                                  = 60  │
-│                                                                           4 条记录   │
+│                                                                          4 entries   │
 ╰──────────────────────────────────────────────────────────────────────────────────────╯
 
-                       Enter 计算 · ↑↓ 历史 · Tab 补全 · ^V 粘贴 · Esc 清空
-          F1 帮助 · F2 角度 · F3 记忆+ · F4 记忆取 · F5 复制 · ^L 清空 · ^C 退出
+                   Enter calc · ↑↓ history · Tab complete · ^V paste · Esc clear
+         F1 help · F2 angle · F3 M+ · F4 M recall · F5 copy · F6 graph · ^L clear · ^C quit
 ```
 
-> 实际运行时是 24-bit 真彩色：标题从青到紫再到粉的渐变会有一道入场流光，运算符着色，输入光标是发光的方块。
+> At runtime it is 24-bit colour: the title sweeps from cyan through violet to pink on entry, operators are tinted per token, and the cursor is a glowing block.
 
-## 快速开始
+## Quick start
 
-需要 Python 3.10+（无第三方依赖）。
+Requires Python 3.10+ (no third-party packages).
 
 ```bash
-# 直接启动界面
+# launch the interactive UI
 python calculator.py
 
-# Windows 也可以双击
-run-calculator.bat
+# English UI
+python calculator.py --lang en
 
-# 不读写历史会话（适合临时算一笔）
+# one-off calculation
+python calculator.py "2*(3+4)"
+
+# skip session persistence (for a throwaway sum)
 python calculator.py --no-save
 ```
 
-只想算一笔：
+On Windows you can also double-click `run-calculator.bat` (Chinese UI) or `run-calculator-en.bat` (English UI).
+
+Other useful flags:
 
 ```bash
-python calculator.py "2*(3+4)"
-python calculator.py --rad "sin(pi/2)"
-python calculator.py --demo          # 打印一帧静态预览
+python calculator.py --rad "sin(pi/2)"   # radians
+python calculator.py --demo              # print one static frame
+python -m unittest -v                    # run the test suite
 ```
 
-跑测试：
+## Language
+
+The UI ships in two languages and one code base:
 
 ```bash
-python -m unittest -v
+python calculator.py --lang en           # English
+NEBULA_LANG=en python calculator.py      # English, via environment variable
+python calculator.py --lang zh           # back to Chinese (default)
 ```
 
-交互模式会自动记住最近 100 条历史、记忆值、DEG/RAD 模式，以及当前绘图函数和缩放范围，退出后下次打开仍在。Windows 保存在 `%APPDATA%\NebulaCalc\session.json`，Linux/macOS 保存在 `$XDG_STATE_HOME/nebula-calc/session.json` 或 `~/.local/state/nebula-calc/session.json`；加 `--no-save` 可完全关闭持久化。
+Every user-visible string is written once, in Chinese, at its call site and passed through a translation table (`EN_TEXT` in `calculator.py`). That keeps the two languages structurally identical — layout, widths and behaviour can never drift apart — and adding a third language means adding one dictionary.
 
-## 操作
+## Keys
 
-| 按键 | 作用 |
+| Key | Action |
 | --- | --- |
-| `Enter` | 计算并写入历史 |
-| `↑` / `↓` | 翻历史表达式 |
-| `Tab` | 补全函数 / 常量 |
-| `F1` | 帮助面板 |
-| `F2` | 切换 DEG / RAD |
-| `F3` / `F4` | 记忆加 / 记忆取 |
-| `F5` | 复制当前结果 / 当前 `f(x)` 到剪贴板 |
-| `F6` | 在计算模式与函数图像模式之间切换 |
-| `PgUp` / `PgDn` | 图像模式下缩小 / 放大 x 轴范围 |
-| `Ctrl+V` | 从剪贴板粘贴表达式 |
-| `←` `→` `Home` `End` | 移动光标 |
-| `^A` `^E` `^U` `^K` `^W` | 行首 / 行尾 / 删到行首 / 删到行尾 / 删词 |
-| `^L` | 清空历史 |
-| `Esc` | 清空输入 / 关闭帮助 |
-| `^C` | 退出 |
+| `Enter` | Evaluate and append to history |
+| `↑` / `↓` | Walk through previous expressions |
+| `Tab` | Complete a function / constant |
+| `F1` | Help panel |
+| `F2` | Toggle DEG / RAD |
+| `F3` / `F4` | Memory store / memory recall |
+| `F5` | Copy the current result (or `f(x)`) to the clipboard |
+| `F6` | Toggle calculator ↔ function plot |
+| `PgUp` / `PgDn` | Shrink / grow the plotted x range |
+| `Ctrl+V` | Paste an expression |
+| `←` `→` `Home` `End` | Move the caret |
+| `^A` `^E` `^U` `^K` `^W` | Line start / line end / delete to start / delete to end / delete word |
+| `^L` | Clear history |
+| `Esc` | Clear the input / close help |
+| `^C` | Quit |
 
-## 函数图像
+## Function plots
 
-按 `F6` 进入绘图模式。输入框里的表达式会作为 `f(x)` 实时绘制；按 `Enter` 固定当前函数并清空输入，`Esc` 取消正在编辑的函数，`F6` 返回计算模式。
+Press `F6` to enter graph mode. The expression in the input box is plotted live as `f(x)`; `Enter` locks it in and clears the input, `Esc` discards the one being edited, `F6` returns to the calculator.
 
 ```text
 ╭─────────────────────────────── GRAPH · f(x) ───────────────────────────────╮
@@ -99,176 +110,165 @@ python -m unittest -v
 ╰────────────────────────────────────────────────────────────────────────────╯
 ```
 
-- 用盲文点阵绘制，每个字符格含 2×4 个点，在普通终端里也能得到细腻的曲线。
-- 自动选择 x 轴范围：普通函数为 `[-10, 10]`；DEG 模式下的三角函数为 `[-360, 360]`，RAD 模式为 `[-2π, 2π]`。
-- y 轴按采样自动缩放，并裁掉 2% / 98% 之外的极点，所以 `1/x`、`tan(x)` 这类函数不会被无穷大压扁。
-- `PgUp` / `PgDn` 围绕视图中心缩放；用命令可以精确控制范围。
-- 无定义点会断开曲线；语法错误、未知函数等会直接显示在图像面板里。
-- 只有绘图模式提供变量 `x`，普通计算里输入 `x` 会提示未知名称。角度模式同样作用于 `sin/cos/tan`。
+- Curves are drawn with braille dots — 2×4 dots per character cell — so even a plain terminal gets smooth lines.
+- The x range is chosen automatically: `[-10, 10]` for ordinary functions, `[-360, 360]` for trig in DEG mode, `[-2π, 2π]` in RAD mode.
+- The y axis auto-scales from the samples, clipping the outer 2% / 98% so poles in `1/x` or `tan(x)` cannot flatten the plot.
+- `PgUp` / `PgDn` zoom around the view centre; commands give you exact ranges.
+- Undefined points break the curve; syntax errors and unknown functions are reported inside the plot panel itself.
+- `x` only exists in graph mode — typing it in the calculator raises an unknown-name error. The angle mode also applies to `sin/cos/tan`.
 
-绘图命令：
+Graph commands:
 
 ```text
-:plot sin(x)     切到绘图模式并绘制 f(x)
-:range -5 5      固定 x 轴范围（会关闭自动范围）
-:resetgraph      恢复自动 x 轴范围
-:calc            返回普通计算模式
+:plot sin(x)     switch to graph mode and plot f(x)
+:range -5 5      fix the x range (disables auto-range)
+:resetgraph      restore auto-range
+:calc            back to the normal calculator
 ```
 
-## 支持的写法
+## What you can type
 
-- 四则运算：`+ - * / // % **`，也认 `× ÷ − ^ ⋅ ·`
-- 隐式乘法：`2(3+4)`、`2pi`、`2pi2`、`(1+2)(3+4)`、`sin(30)cos(60)`
-- 科学计数：`1e3`、`2.5E-4`
-- 阶乘：`5!`（非负整数）
-- 根号/立方根：`√(16)`、`∛(27)`、`root(16,4)`
-- 常量：`pi` `e` `tau` `phi` `ans` `m` `inf`；绘图模式下额外提供变量 `x`
-- 函数：`sqrt cbrt root abs sign ln log log2 log10 log1p exp expm1 sin cos tan sec csc cot asin acos atan atan2 sinh cosh tanh asinh acosh atanh floor ceil trunc round fact ncr comb npr perm gcd lcm hypot mod clamp lerp degrees radians gamma lgamma erf erfc min max`
-- `log(x)` 以 10 为底，`log(x, b)` 可指定底数；`ncr/npr` 是组合/排列
-- 角度模式默认 **DEG**（`sin(30) = 0.5`），按 `F2` 切到 RAD；`degrees/radians` 始终做纯单位换算，不受模式影响
-- `log2(8)`、`log10(1000)`、`atan2(1,1)` 这类“函数名以数字结尾”的写法不再被误拆成乘法
-- 多打或少打右括号会尽量补齐；多余右括号会给出语法提示
+- Arithmetic: `+ - * / // % **`, and the glyphs `× ÷ − ^ ⋅ ·`
+- Implicit multiplication: `2(3+4)`, `2pi`, `2pi2`, `(1+2)(3+4)`, `sin(30)cos(60)`
+- Scientific notation: `1e3`, `2.5E-4`
+- Factorial: `5!` (non-negative integers)
+- Roots: `√(16)`, `∛(27)`, `root(16,4)`
+- Constants: `pi` `e` `tau` `phi` `ans` `m` `inf`, plus `x` in graph mode
+- Functions: `sqrt cbrt root abs sign ln log log2 log10 log1p exp expm1 sin cos tan sec csc cot asin acos atan atan2 sinh cosh tanh asinh acosh atanh floor ceil trunc round fact ncr comb npr perm gcd lcm hypot mod clamp lerp degrees radians gamma lgamma erf erfc min max`
+- `log(x)` is base 10; `log(x, b)` sets the base. `ncr/npr` are combinations / permutations.
+- Angle mode defaults to **DEG** (`sin(30) = 0.5`); `F2` switches to RAD. `degrees/radians` always do a pure unit conversion and ignore the mode.
+- Names ending in digits — `log2(8)`, `log10(1000)`, `atan2(1,1)` — are no longer split by implicit multiplication.
+- Missing closing brackets are filled in; surplus ones produce a syntax hint.
 
-命令行：
-
-```
-:deg  :rad       切换角度
-:clear           清空历史
-:mc  :m+  :m-    记忆清空 / 加 / 减
-:plot [f(x)]     切到绘图模式，可同时指定函数
-:range MIN MAX   固定绘图 x 轴范围
-:resetgraph      恢复自动 x 轴范围
-:calc            返回计算模式
-:help            打开帮助
-:quit            退出
-```
-
-## 隐藏彩蛋
-
-在输入框输入 `+-*/` 并按 `Enter`：
-
-- 三个完全不同的复杂法阵逐个单独出现，绘制过程中不显示任何提示文字；
-- 随后绘出红色六芒星，巴风特羊头在星阵中央降临，并按终端大小等比缩放；
-- 封印完成后，红色乱码 / `ERROR` 背景铺满界面，巨大的全视之眼在噪点中睁开；
-- 标题变成“全视之眼 / THE ALL-SEEING EYE”，界面所有字符转为随机闪烁的红色，背景持续出现乱码噪点。
-- 在彩蛋状态下再输入 `666` 并按 `Enter`，会缓慢播放九层《地狱之诗》，背景转为深红色；播放中任意键跳过，结尾展示巴风特羊头。
+Commands:
 
 ```
-                    :---=-***-=---:
-                 -=--    +*+*+    :-=-
-               ==:      +*+++*+      :==
-              += -:    +*+= =+*+    -- :*
-             +    :- :**+=   =+*+  -:    +:
-            +   :-: ==*+=     =+*=:  -:   +
-           -=  ::  :=++=:+---+:=+**=  ::  =-
-          :#: --  :**+  +====:+:=**==  -  :+
-           *-  - :=++:  +- - :*:  +**: -  -+
-            +  ::*++  -- ----- ::  ++*::  +:
-            == :*++  :           -  ++*= ==
-             =++****=================+*+++
-              =+-----------------------*=
-                =--     ::          -=-
-                  :-=---:  -  ----=-:
-                        ---=---
+:deg  :rad       switch the angle unit
+:clear           clear history
+:mc  :m+  :m-    memory clear / add / subtract
+:plot [f(x)]     enter graph mode, optionally with a function
+:range MIN MAX   fix the plot x range
+:resetgraph      restore auto-range
+:calc            back to calculator mode
+:help            open the help panel
+:quit            quit
 ```
 
-彩蛋只改变当前运行中的会话；退出并重新启动计算器后，一切都会恢复成 NEBULA CALC。法阵与《地狱之诗》动画播放中按任意键可以直接跳过。
+## Hidden easter eggs
 
-### 550W · MOSS 终端
+Type `+-*/` and press `Enter`:
 
-在输入框输入 `550w`（大小写均可）并按 `Enter`：
+- three completely different sigils are drawn one after another, with no caption of any kind;
+- then a red hexagram appears and a Baphomet goat descends into its centre, scaled to the terminal;
+- once the seal closes, red static and `ERROR` fill the screen and a huge all-seeing eye opens in the noise;
+- the title becomes `A L L - S E E I N G   E Y E` and every character on screen starts flickering in random shades of red.
 
-- 先播放一段假服务器连接动画，例如 `正在连接服务器 0%········`，进度条、握手状态和 `MOSS-550W` 目标会一起推进；
-- 连接成功后，标题替换为 `550W` 的字符画，表达式输入框变成 `TERMINAL · MOSS 550W`，历史框完全移除；
-- 终端会从深色背景中随机输出一句 MOSS 台词，例如“希望是像钻石一样珍贵的东西。”或“跨过晨昏线，便是永夜。”；
-- 所有台词都去掉了原列表末尾的 `BaiduBaidu` / `BaiduBaidu+1` 水印；
-- 这个状态不会写入会话文件：按 `^C` 退出程序并重新启动后，普通计算器、历史框和原来的标题都会恢复。
+Then, while the egg is active, type `666` and press `Enter`:
 
-## 一些实现细节
+- nine layers of *The Inferno* are revealed line by line over a deep-red backdrop;
+- any key skips ahead; the poem ends on a full-screen Baphomet.
 
-- **安全的表达式求值**：不用 `eval`，走 `ast` 白名单，只允许数字、常量、函数调用和基本运算。
-- **解析器容错**：隐式乘法不会拆坏 `log2/log10/atan2`，科学计数 `1e3` 不会被当成隐式乘法；类型错误会变成友好的 `CalcError`，不会把整个界面打崩。
-- **函数图像**：同一个 AST 只解析一次，再对上百个采样点复用求值；盲文画布把曲线、坐标轴和断点分别合成为 2×4 点阵，自动 y 缩放时用分位数避开极点。
-- **实时绘图**：边输入边重绘，`F6` 一键切换模式；绘图状态与范围和普通计算状态一起持久化，窗口缩放时自动重排。
-- **满屏深海色画布**：24-bit 真彩色背景铺满整个终端，不依赖主题；窗口再大也不会露出白底。
-- **宽字符感知**：所有居中和补位都按东亚字宽计算，中英混排不会把边框撑歪。
-- **自适应布局**：窗口较矮时自动收成紧凑标题、减少历史行并合并快捷键提示；帮助面板也会随宽度截断；终端缩放后界面会自动重排。整块界面水平、垂直居中，奇偶列也做了对齐修正。
-- **面板标题居中**：EXPRESSION / HISTORY / 帮助 的标题固定在边框正中央，两侧虚线对称；角度/记忆状态移入输入框，记录数放在历史框底部。
-- **ANSI 安全对齐**：先算可见宽度再染色，不会因为转义序列把边框挤开。
-- **友好错误**：`除以零`、`数学域错误`、`语法错误，检查括号与运算符` 等直接显示在结果行。
-- **实时结果**：边输入边显示结果；不完整的表达式只显示 `…`，按 `Enter` 后才报错。
-- **跨会话记忆**：历史、记忆、角度、`ans`、绘图函数和缩放范围以原子方式写入 JSON 会话文件；文件损坏或缺失时静默回退，不影响启动。
-- **剪贴板**：`Ctrl+V` 粘贴并清洗换行/控制字符，`F5` 复制当前结果；Windows 用 Win32 API，Linux/macOS 自动尝试 `pbpaste` / `wl-paste` / `xclip` / `xsel`。
-- **字符画缩放**：巴风特羊头、全视之眼和 550W 标题会按终端大小降采样；默认 110×34 窗口下，550W 标题按原始宽度显示。
-- **550W 会话彩蛋**：MOSS 终端状态只保存在内存里，`save_session()` 完全忽略它；连接动画、终端布局和单条随机台词都有独立测试，避免误写入历史会话。
-- **测试覆盖**：`test_calculator.py` 的 51 项测试覆盖解析、求值、格式化、交互、绘图、持久化、彩蛋与多种终端尺寸的渲染。
+Neither state is written to the session file: quit and restart and you get plain NEBULA CALC back. Any key skips the sigil and poem animations.
 
-## 文件
+### 550W · MOSS terminal
+
+Type `550w` (any case) and press `Enter`:
+
+- a fake uplink plays in four acts — access warning (flashing red), boot sequence (typewriter), handshake progress (with the occasional stall), authorisation (flashing green);
+- the title is replaced by a `550W` ASCII banner, the expression box becomes `TERMINAL · MOSS 550W`, and the history panel disappears;
+- the terminal emits MOSS quotes at random, e.g. “Hope is the one thing as precious as diamond.”;
+- the state never touches the session file: `^C` and a restart bring back the normal calculator.
+
+Commands inside the terminal:
+
+| Command | Effect |
+| --- | --- |
+| `sudo` | Request superuser privileges (password: `550w`) |
+| `help` / `?` | Show command help |
+| `clear` / `cls` | Clear the screen |
+| `exit` / `quit` | Leave and return to the calculator |
+| anything else | Run through the local PowerShell once escalated, echoed line by line |
+
+- A wrong password prints `ACCESS DENIED / IP ADDRESS LOGGED / ADDED TO ANOMALY BLACKLIST` in red, holds for about three seconds, kicks you back to the calculator and locks the 550W link for the rest of the process (memory only — a restart clears it).
+- ⚠️ **Security note**: once escalated, the terminal really executes your input with the local PowerShell — it is a local shell. Run it only on your own machine and never hand it to someone you do not trust.
+
+## Implementation notes
+
+- **Safe evaluation**: no `eval`. An `ast` whitelist allows numbers, constants, function calls and basic operators only.
+- **Forgiving parser**: implicit multiplication never splits `log2/log10/atan2`, `1e3` is not read as multiplication, and type errors become friendly `CalcError`s instead of tracebacks.
+- **Plots**: each AST is parsed once and reused across hundreds of samples; the braille canvas composites curve, axes and gaps into 2×4 dot cells, and auto-scaling uses quantiles to dodge poles.
+- **Live plotting**: redraws as you type, one key (`F6`) to switch modes; plot state and range persist alongside the calculator state, and everything reflows on resize.
+- **Full-bleed deep-sea canvas**: a 24-bit background covers the whole terminal regardless of theme — no white gaps on large windows.
+- **East-Asian width aware**: every centring and padding decision uses display width, so mixed CJK/Latin text never skews the borders.
+- **Adaptive layout**: short windows collapse to a compact title, fewer history rows and merged hint bars; the help panel truncates by width. The whole UI is centred both ways, with parity corrections for odd/even columns.
+- **Panel titles**: `EXPRESSION` / `HISTORY` / `HELP` sit exactly in the middle of their border with symmetric rules; angle and memory state move into the display box, and the entry count sits at the bottom of the history panel.
+- **ANSI-safe alignment**: widths are measured before styling, so escape sequences can never push a border out of place.
+- **Friendly errors**: `division by zero`, `math domain error`, `syntax error — check brackets and operators` and friends appear right in the result row.
+- **Live results**: a preview is computed as you type; incomplete expressions show `…` and only complain on `Enter`.
+- **Cross-session memory**: history, memory, angle, `ans`, plot function and zoom range are written atomically to a JSON session file; a corrupt or missing file falls back silently.
+- **Clipboard**: `Ctrl+V` pastes (newlines and control characters are stripped), `F5` copies the current result; Win32 API on Windows, `pbpaste` / `wl-paste` / `xclip` / `xsel` elsewhere.
+- **ASCII art scaling**: the goat, the eye and the 550W banner are downsampled to the terminal; at the default 110×34 window the 550W banner is shown at full width.
+- **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
+- **Test coverage**: 62 tests over parsing, evaluation, formatting, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes.
+
+## Files
 
 ```
 cui-calculator/
-├─ calculator.py      # 全部逻辑（含 UI）
-├─ test_calculator.py # 标准库 unittest 测试
-├─ run-calculator.bat # Windows 启动器（调窗口、开 UTF-8）
-├─ LICENSE            # MIT
-└─ README.md
+├─ calculator.py        # everything, UI included (zh + en)
+├─ test_calculator.py   # unittest suite, standard library only
+├─ run-calculator.bat   # Windows launcher, Chinese UI
+├─ run-calculator-en.bat# Windows launcher, English UI
+├─ LICENSE              # MIT
+├─ README.md            # English
+└─ README.zh.md         # 简体中文
 ```
 
-## 许可证
+## License
 
-[MIT License](LICENSE) © 2026 Administrator
+[MIT License](LICENSE) © 2026 cotro1
 
-## 彩蛋：550W / MOSS 终端
+## Changelog
 
-在输入框敲 `550w` 回车，触发四幕式进入流程：访问警告（红字闪烁）→ 启动序列（打字机）→ 握手进度（带卡顿抖动）→ 授权（绿色闪烁）。成功后进入 MOSS 终端。
+### 1.5
 
-终端内可用命令：
-
-| 命令 | 作用 |
-| --- | --- |
-| `sudo` | 请求超级管理员权限（密码：`550w`） |
-| `help` / `?` | 显示命令帮助 |
-| `clear` / `cls` | 清屏 |
-| `exit` / `quit` | 退出，返回计算器 |
-| 其他任意内容 | 提权后交给本机 PowerShell 执行，输出逐行回显 |
-
-- 密码输错会显示「已拒绝访问 / IP 已记录 / 已加入异常人员黑名单」，停留约 3 秒后自动踢回计算器，且本次进程内无法再次连接 550W（黑名单仅在内存，重启即解除）。
-- ⚠️ **安全提示**：提权后终端会真实调用本机 PowerShell 执行你输入的命令，等价于一个本地 shell。请只在自己的机器上使用，不要把这个程序交给不受信任的人运行。
-
-## 更新日志
+- **Bilingual UI**: `--lang en` / `NEBULA_LANG=en` switches the entire interface, both easter eggs, MOSS quotes and *The Inferno* to English; Chinese remains the default and its strings are unchanged.
+- Translation is a table lookup (`EN_TEXT`) over strings that stay written in Chinese at their call sites, so both languages share one layout engine.
+- Added `README.en.md` and `run-calculator-en.bat`.
+- Help output (`--help`) now follows the selected language and documents `--lang`.
 
 ### 1.4
 
-- `550w` 进入流程升级为四幕：访问警告 → 启动序列 → 握手进度 → 授权，进度条带偶发卡顿，更接近真实握手。
-- MOSS 终端新增 `sudo` 超管：密码 `550w` 提权；密码错误则红字显示「已拒绝访问 / IP 已记录 / 已加入异常人员黑名单」，自动踢回计算器并锁定本次会话。
-- MOSS 终端接入本机 PowerShell：提权后可执行任意命令并逐行回显，内置 `help` / `clear` / `exit`。
-- 修复 MOSS 终端内输入命令时不显示已输入字符的问题。
-- 新增 `MIT LICENSE`；测试增至 55 项。
+- `550w` became a four-act sequence: access warning → boot sequence → handshake progress → authorisation, complete with the occasional stall.
+- `sudo` superuser mode in the MOSS terminal (password `550w`); a wrong password flashes `ACCESS DENIED / IP ADDRESS LOGGED / ADDED TO ANOMALY BLACKLIST`, kicks you back and locks the link for the session.
+- The MOSS terminal is wired to the real local PowerShell: escalated commands run and echo line by line, with `help` / `clear` / `exit` built in.
+- Fixed typed characters not being echoed in the terminal.
+- Added an MIT licence; tests grew to 55.
 
 ### 1.3
 
-- 新增 `550w` / MOSS 彩蛋：伪造服务器连接进度、550W 字符画标题和终端面板。
-- MOSS 模式会隐藏历史框和表达式输入框，只随机输出一句台词，并去掉 `BaiduBaidu` / `BaiduBaidu+1` 水印。
-- 彩蛋状态仅在当前进程中有效，不写入会话文件；重启后恢复普通计算器。
-- 测试增至 51 项。
+- Added the `550w` / MOSS egg: fake uplink progress, the 550W banner and the terminal panel.
+- MOSS mode hides the history and expression panels, prints one random quote, and drops the `BaiduBaidu` watermark.
+- The egg lives only in the current process and is never written to the session file.
+- Tests grew to 51.
 
 ### 1.2
 
-- 新增函数图像模式：`F6` 一键切换，输入含 `x` 的表达式即可实时绘制。
-- 使用盲文点阵渲染曲线，自动选择 x 范围与 y 缩放，能避开 `1/x`、`tan(x)` 的极点。
-- 新增 `PgUp/PgDn` 缩放，以及 `:plot`、`:range`、`:resetgraph`、`:calc` 命令。
-- 绘图函数、自动/固定范围和模式会随会话持久化；`F5` 在绘图模式下复制当前 `f(x)`。
-- 绘图错误（未知函数、语法错误、无定义点）会直接显示在图像面板，不影响界面。
-- 测试增至 43 项。
+- Added graph mode: `F6` toggles it, type any expression in `x` to plot live.
+- Braille rendering, automatic x range and y scaling that survives `1/x` and `tan(x)` poles.
+- `PgUp/PgDn` zoom plus `:plot`, `:range`, `:resetgraph` and `:calc`.
+- Plot function, range and mode persist with the session; `F5` copies `f(x)` in graph mode.
+- Plot errors (unknown function, syntax, undefined points) are reported in the panel.
+- Tests grew to 43.
 
 ### 1.1
 
-- 修复 `log2()`、`log10()`、`atan2()` 等函数名以数字结尾时被隐式乘法误拆的问题。
-- 修复 `√(16)+∛(27)+…` 里根号自带括号与用户括号叠加、导致后续表达式被吞进根号的问题。
-- 所有算术/函数类型错误现在统一转为友好错误，不再可能从界面里抛出 traceback。
-- 新增 `root ncr npr comb perm mod clamp lerp sec csc cot asinh acosh atanh log1p expm1 gamma erf erfc degrees radians` 与常量 `phi`。
-- 新增历史/记忆/角度/`ans` 跨会话持久化，以及 `--no-save`。
-- 新增 `Ctrl+V` 粘贴、`F5` 复制结果。
-- 矮窗口下减少历史行并合并提示，40 列宽也能完整显示边框。
-- 终端缩放时自动重排，不再需要按键触发重绘。
-- 新增 `test_calculator.py`，共 36 项测试。
+- Fixed `log2()` / `log10()` / `atan2()` being split by implicit multiplication.
+- Fixed `√(16)+∛(27)+…` swallowing following terms through doubled brackets.
+- All arithmetic and type errors are converted to friendly messages — no tracebacks can escape the UI.
+- Added `root ncr npr comb perm mod clamp lerp sec csc cot asinh acosh atanh log1p expm1 gamma erf erfc degrees radians` and the constant `phi`.
+- Added cross-session persistence for history / memory / angle / `ans`, plus `--no-save`.
+- Added `Ctrl+V` paste and `F5` copy.
+- Shorter windows drop history rows and merge hints; borders still fit at 40 columns.
+- The UI reflows on terminal resize without needing a keypress.
+- Added `test_calculator.py` with 36 tests.

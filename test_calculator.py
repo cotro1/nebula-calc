@@ -7,6 +7,7 @@ from __future__ import annotations
 import math
 import os
 import random
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -642,6 +643,79 @@ class MossTests(unittest.TestCase):
         self.assertTrue(activated[0].moss)
         quote_lines = [line for line in activated[0].moss_lines if line.startswith("MOSS > ")]
         self.assertEqual(len(quote_lines), 1)
+
+
+class LanguageTests(unittest.TestCase):
+    HAN = re.compile(r"[\u4e00-\u9fff]")
+
+    def setUp(self):
+        c.set_lang("zh")
+        self.addCleanup(c.set_lang, "zh")
+
+    def test_switch_and_fallback(self):
+        self.assertTrue(c.set_lang("en"))
+        self.assertEqual(c.LANG, "en")
+        self.assertEqual(c.t("除以零"), "division by zero")
+        self.assertEqual(c.t("not a known string"), "not a known string")
+        self.assertFalse(c.set_lang("klingon"))
+        self.assertEqual(c.LANG, "en")
+        self.assertTrue(c.set_lang("zh"))
+        self.assertEqual(c.t("除以零"), "除以零")
+
+    def test_every_translated_string_has_an_entry(self):
+        with open(c.__file__, encoding="utf-8") as handle:
+            source = handle.read()
+        keys = set(re.findall(r'\b(?:t|tf)\("([^"]*)"', source))
+        keys |= set(re.findall(r"\b(?:t|tf)\('([^']*)'", source))
+        keys = {key for key in keys if self.HAN.search(key)}
+        missing = sorted(key for key in keys if key not in c.EN_TEXT)
+        self.assertEqual(missing, [], "missing EN_TEXT entries: %r" % missing)
+
+    def test_english_entries_are_english(self):
+        leftovers = [zh for zh, en in c.EN_TEXT.items() if self.HAN.search(en)]
+        self.assertEqual(leftovers, [])
+
+    def test_placeholders_match(self):
+        for zh, en in c.EN_TEXT.items():
+            self.assertEqual(
+                set(re.findall(r"\{(\w+)\}", zh)),
+                set(re.findall(r"\{(\w+)\}", en)),
+                "placeholder mismatch in %r" % zh,
+            )
+
+    def test_english_frame_has_no_chinese(self):
+        c.set_lang("en")
+        palette = c.Palette(False)
+        state = c.demo_state()
+        for cols, rows in ((110, 34), (88, 30), (60, 20)):
+            lines = c.build_frame(state, palette, cols, rows, 0.0)
+            leaks = [line for line in lines if self.HAN.search(c.ANSI_RE.sub("", line))]
+            self.assertEqual(leaks, [], "%dx%d leaked %r" % (cols, rows, leaks[:2]))
+
+    def test_english_poem_has_no_chinese(self):
+        for title, body in c.HELL_POEM_LAYERS_EN:
+            self.assertFalse(self.HAN.search(title + "".join(body)), title)
+
+    def test_english_moss_and_help_have_no_chinese(self):
+        c.set_lang("en")
+        palette = c.Palette(False)
+        frames = [
+            c.moss_warning_frame(palette, 100, 28, 3, 2),
+            c.moss_boot_frame(palette, 100, 28, 6, 9),
+            c.moss_connect_frame(64, 100, 28, palette, c.MossLinkPlan()),
+            c.moss_grant_frame(palette, 100, 28, 1),
+        ]
+        state = c.demo_state()
+        state.help_open = True
+        frames.append(c.build_frame(state, palette, 100, 30, 0.0))
+        state.moss = True
+        state.moss_super = True
+        state.moss_cmd = "Get-Date"
+        frames.append(c.build_moss_frame(state, palette, 100, 30, 0.0))
+
+        for lines in frames:
+            leaks = [line for line in lines if self.HAN.search(c.ANSI_RE.sub("", line))]
+            self.assertEqual(leaks, [], "leaked %r" % (leaks[:2],))
 
 
 class RenderTests(unittest.TestCase):
