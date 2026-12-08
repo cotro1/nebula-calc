@@ -2542,6 +2542,7 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
                 box_row(
                     [
                         ("[SUPER ADMIN] MOSS://550W > ", pal.style((255, 80, 80), bold=True)),
+                        (st.moss_cmd, pal.style((255, 80, 80), bold=True)),
                         (cursor, pal.style((255, 80, 80), bold=True)),
                     ],
                     width,
@@ -2563,6 +2564,7 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
                 box_row(
                     [
                         ("MOSS://550W > ", pal.style(C["green"], bold=True)),
+                        (st.moss_cmd, pal.style(C["green"], bold=True)),
                         (cursor, pal.style(C["green"], bold=True)),
                     ],
                     width,
