@@ -1,0 +1,105 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: unit tests
+        shell: bash
+        run: python -m unittest -v test_calculator
+
+      - name: demo renders without a TTY
+        shell: bash
+        run: python calculator.py --demo > demo.txt && wc -l demo.txt
+
+      - name: one-shot evaluation
+        shell: bash
+        run: |
+          out=$(python calculator.py "2*(3+4)")
+          echo "$out"
+          echo "$out" | grep -qE '=[[:space:]]+14$' || {
+            echo "unexpected output: $out"
+            exit 1
+          }
+
+      - name: installer script parses
+        if: runner.os == 'Linux'
+        run: sh -n install.sh
+
+  build:
+    name: build (${{ matrix.os }})
+    needs: test
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: install PyInstaller
+        run: python -m pip install --upgrade pyinstaller
+
+      - name: freeze
+        shell: bash
+        run: python build_exe.py
+
+      - name: smoke-test the frozen binaries
+        shell: bash
+        run: |
+          for f in dist/NEBULA_CALC*; do
+            echo "--- $f"
+            "./$f" --demo > /dev/null
+            "./$f" "1+1"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ runner.os }}
+          path: |
+            dist/NEBULA_CALC*
+          if-no-files-found: error
+
+  publish:
+    name: publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: show what will be uploaded
+        run: ls -l assets
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: assets/*
+          fail_on_unmatched_files: true

@@ -25,7 +25,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.9"
+VERSION = "1.10"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -179,7 +179,7 @@ EN_TEXT = {
     "[DENY] 已加入异常人员黑名单": "[DENY] ADDED TO ANOMALY BLACKLIST",
     "[SYS] sudo —— 请求超级管理员权限": "[SYS] sudo -- request superuser privileges",
     "[SYS] clear —— 清屏": "[SYS] clear -- clear screen",
-    "[SYS] <powershell 命令> —— 提权后执行任意 PowerShell 命令": "[SYS] <powershell command> -- run any PowerShell command once escalated",
+    "[SYS] <命令> —— 提权后执行任意 {shell} 命令": "[SYS] <command> -- run any {shell} command once escalated",
     "[DENY] 权限不足 · 请输入 sudo 并校验密码": "[DENY] insufficient privileges · type sudo and pass verification",
     # --- easter egg: NASA access portal and LEO console ---
     "输入访问码": "ENTER CODE",
@@ -286,6 +286,16 @@ def enable_vt() -> None:
                 k32.SetConsoleMode(handle, mode.value | 0x0004)
     except Exception:
         pass
+
+
+def shell_name() -> str:
+    """Name of the shell the MOSS easter egg escalates into."""
+    return "PowerShell" if os.name == "nt" else "shell"
+
+
+def shell_prompt() -> str:
+    """Prompt drawn in front of a typed MOSS command."""
+    return "PS > " if os.name == "nt" else "$ "
 
 
 _MOUSE_ENABLED = False
@@ -4092,16 +4102,16 @@ def add_moss_quote(st: State, rng=None) -> str:
     return quote
 
 
-def run_powershell(cmd: str, st: State, timeout: float = 15.0) -> None:
-    """Execute a PowerShell command and echo its output into the MOSS terminal.
+def run_shell(cmd: str, st: State, timeout: float = 15.0) -> None:
+    """Execute a shell command and echo its output into the MOSS terminal.
 
     Super-admin only. Each output line is appended to ``st.moss_lines`` as it
-    streams, so the terminal reads like a real shell. Non-ASCII output is
-    decoded defensively (cp936 / utf-8 / latin-1 fallbacks).
+    streams, so the terminal reads like a real shell. On Windows this is
+    PowerShell (cp936 console output); elsewhere it is ``sh -c``.
     """
     import subprocess
 
-    st.moss_lines.append("PS > " + cmd)
+    st.moss_lines.append(shell_prompt() + cmd)
     del st.moss_lines[:-200]
     if not cmd.strip():
         return
@@ -4110,7 +4120,6 @@ def run_powershell(cmd: str, st: State, timeout: float = 15.0) -> None:
         argv = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", cmd]
         enc = "gbk"  # Windows PowerShell 控制台输出为 GB2312/cp936
     else:
-        # 非 Windows 平台退化为普通 shell（本机为 Windows，通常不会走到这）
         argv = ["sh", "-c", cmd]
         enc = "utf-8"
 
@@ -4291,14 +4300,14 @@ def _handle_moss_key(key: str, st: State) -> None:
         elif cmd_lower in ("help", "?"):
             st.moss_lines.append(t("[SYS] sudo —— 请求超级管理员权限"))
             st.moss_lines.append(t("[SYS] clear —— 清屏"))
-            st.moss_lines.append(t("[SYS] <powershell 命令> —— 提权后执行任意 PowerShell 命令"))
+            st.moss_lines.append(tf("[SYS] <命令> —— 提权后执行任意 {shell} 命令", shell=shell_name()))
             del st.moss_lines[:-200]
         elif cmd_lower in ("exit", "quit"):
             st.moss = False
             st.moss_cmd = ""
         elif raw:
             if st.moss_super:
-                run_powershell(raw, st)
+                run_shell(raw, st)
             else:
                 st.moss_lines.append(t("[DENY] 权限不足 · 请输入 sudo 并校验密码"))
                 del st.moss_lines[:-200]

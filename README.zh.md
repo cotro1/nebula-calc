@@ -53,6 +53,17 @@ run-calculator-en.bat     # 英文界面
 python calculator.py --no-save
 ```
 
+Linux 一键安装，只装到 `$HOME`，不需要 sudo：
+
+```bash
+./install.sh              # 装到 ~/.local/share/nebula-calc，并在 ~/.local/bin 生成启动器
+nebula-calc               # 中文界面
+nebula-calc-en            # 英文界面
+./install.sh --uninstall  # 卸载
+```
+
+复制粘贴要靠系统里的剪贴板工具；缺省时程序照常可用，只是 `^V` 粘贴和 F5 复制失效。X11 装 `xclip` 或 `xsel`，Wayland 装 `wl-clipboard`。
+
 只想算一笔：
 
 ```bash
@@ -246,7 +257,7 @@ python -m unittest -v
 - **字符画缩放**：巴风特羊头、全视之眼、550W 标题和 NASA 字符画会按终端大小降采样；默认 110×34 窗口下，550W 标题按原始宽度显示。
 - **550W 会话彩蛋**：MOSS 终端状态只保存在内存里，`save_session()` 完全忽略它；连接动画、终端布局和单条随机台词都有独立测试，避免误写入历史会话。
 - **NASA 会话彩蛋**：访问门户、访问码、近地轨道状态、卫星、地面站、轨道视窗与遥测都不会写入会话文件；密码流程、授权过渡、可视化控制台和英文渲染都有独立测试。
-- **测试覆盖**：`test_calculator.py` 的 88 项测试覆盖解析、求值、格式化、单位换算、分数与科学计数法、交互、绘图、持久化、彩蛋、中英两种语言与多种终端尺寸的渲染。
+- **测试覆盖**：`test_calculator.py` 的 91 项测试覆盖解析、求值、格式化、单位换算、分数与科学计数法、交互、绘图、持久化、彩蛋、中英两种语言与多种终端尺寸的渲染；CI 在 Linux 和 Windows 上各跑一遍。
 
 ## 文件
 
@@ -254,33 +265,42 @@ python -m unittest -v
 cui-calculator/
 ├─ calculator.py       # 全部逻辑（含 UI，中英双语）
 ├─ test_calculator.py  # 标准库 unittest 测试
-├─ build_exe.py        # 一键构建中文/英文两个 exe
+├─ build_exe.py        # 按当前系统构建中文/英文两个单文件程序
+├─ install.sh          # Linux 用户级安装/卸载脚本
 ├─ run-calculator.bat  # Windows 启动器（调窗口、开 UTF-8）
 ├─ run-calculator-en.bat # Windows 启动器，英文界面
+├─ .github/workflows/build.yml # CI：双平台测试 + 打 tag 时自动发版
 ├─ LICENSE             # MIT
 ├─ README.md           # English（仓库首页）
 └─ README.zh.md        # 简体中文
 ```
 
-## Windows 可执行文件
+## 可执行文件（Windows / Linux）
 
-每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带两个单文件程序：
+每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带四个单文件程序：
 
-| 文件 | 默认界面 |
-| --- | --- |
-| `NEBULA_CALC.exe` | 中文 |
-| `NEBULA_CALC_EN.exe` | 英文 |
+| 文件 | 平台 | 默认界面 |
+| --- | --- | --- |
+| `NEBULA_CALC.exe` | Windows x64 | 中文 |
+| `NEBULA_CALC_EN.exe` | Windows x64 | 英文 |
+| `NEBULA_CALC-linux-x86_64` | Linux x86_64 | 中文 |
+| `NEBULA_CALC_EN-linux-x86_64` | Linux x86_64 | 英文 |
 
-同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对两者都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。
+同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对四个都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。Linux 二进制下载后要先加执行权限：
 
-从源码重新构建两个 exe：
+```bash
+chmod +x NEBULA_CALC-linux-x86_64
+./NEBULA_CALC-linux-x86_64
+```
+
+从源码重新构建（PyInstaller 不能交叉编译，在哪个系统跑就产出哪个系统的二进制）：
 
 ```bash
 python -m pip install pyinstaller
 python build_exe.py
 ```
 
-产物是 `dist/NEBULA_CALC.exe` 与 `dist/NEBULA_CALC_EN.exe`。英文版只是一个入口 stub，在调用 `main()` 前设置 `NEBULA_LANG=en`，所以 `calculator.py` 仍然是唯一的代码来源。
+产物是 `dist/NEBULA_CALC.exe` / `dist/NEBULA_CALC_EN.exe`（Windows）或 `dist/NEBULA_CALC-linux-x86_64` / `dist/NEBULA_CALC_EN-linux-x86_64`（Linux）。英文版只是一个入口 stub，在调用 `main()` 前设置 `NEBULA_LANG=en`，所以 `calculator.py` 仍然是唯一的代码来源。
 
 ## 多语言
 
@@ -329,6 +349,18 @@ python calculator.py --lang zh        # 切回中文（默认）
 - 按 `^C` 退出程序并重启后，普通计算器、历史框和原标题全部恢复；NASA 状态不会写入会话文件。
 
 ## 更新日志
+
+### 1.10
+
+- **Linux 支持**：Windows 与 Linux 功能完全一致，同一份 `calculator.py` 不增分支地跑在两个平台上。
+- 输入层在 Linux/macOS 走 POSIX 路径：`termios` 原始模式 + `select` 轮询，方向键、`Home`/`End`/`PgUp`/`PgDn`、`Delete`、`F1`–`F8` 和 `^A`–`^W` 全部可用，UTF-8 多字节字符（中文、框线、盲文点阵）按字节边界拼装，不会截断。
+- 鼠标点击（NASA 控制台里点卫星）在 Linux 上用标准 SGR 序列（`ESC [ < b ; x ; y M`），退出时关闭上报、恢复终端。
+- 剪贴板在 Linux 上自动挑 `wl-copy` → `xclip` → `xsel` → `pbcopy`；缺失时静默降级，`^V` / F5 不做任何事，程序其余部分不受影响。
+- 会话文件路径：Windows 用 `%APPDATA%\NebulaCalc`，Linux 用 `$XDG_STATE_HOME/nebula-calc`（回退 `~/.local/state`）。
+- 新增 `install.sh`：装到 `~/.local/share/nebula-calc`，在 `~/.local/bin` 生成 `nebula-calc`（中文）和 `nebula-calc-en`（英文）两个启动器，附桌面项，`--uninstall` 一键清理，全程不需要 sudo。
+- `build_exe.py` 改为按宿主平台构建：Windows 产出 `.exe`，Linux 产出 `NEBULA_CALC-linux-x86_64` 并自动加执行权限；PyInstaller 不做交叉编译。
+- 新增 GitHub Actions：`ubuntu` 与 `windows` 双平台跑同一套 91 项测试，打 `v*` tag 时两边各自构建并汇总成一个 Release。
+- 550W 彩蛋里的 `sudo` 提权在 Linux 上执行 `sh -c`，提示符从 `PS >` 变成 `$ `。
 
 ### 1.9
 

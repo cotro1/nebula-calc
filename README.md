@@ -54,6 +54,17 @@ python calculator.py --no-save
 
 On Windows you can also double-click `run-calculator.bat` (Chinese UI) or `run-calculator-en.bat` (English UI).
 
+On Linux, install it into your home directory — no sudo, no packages:
+
+```bash
+./install.sh              # copies to ~/.local/share/nebula-calc, adds launchers to ~/.local/bin
+nebula-calc               # Chinese UI
+nebula-calc-en            # English UI
+./install.sh --uninstall  # remove everything it created
+```
+
+Paste and copy keys need a clipboard tool; without one the calculator still works, only `^V` and F5 stay disabled. Use `xclip` or `xsel` on X11, `wl-clipboard` on Wayland.
+
 Other useful flags:
 
 ```bash
@@ -74,25 +85,32 @@ python calculator.py --lang zh           # back to Chinese (default)
 
 Every user-visible string is written once, in Chinese, at its call site and passed through a translation table (`EN_TEXT` in `calculator.py`). That keeps the two languages structurally identical — layout, widths and behaviour can never drift apart — and adding a third language means adding one dictionary.
 
-## Windows executable
+## Prebuilt binaries (Windows / Linux)
 
-Every [release](https://github.com/cotro1/nebula-calc/releases) carries two prebuilt single-file binaries:
+Every [release](https://github.com/cotro1/nebula-calc/releases) carries four single-file binaries:
 
-| File | Default UI |
-| --- | --- |
-| `NEBULA_CALC.exe` | Chinese |
-| `NEBULA_CALC_EN.exe` | English |
+| File | Platform | Default UI |
+| --- | --- | --- |
+| `NEBULA_CALC.exe` | Windows x64 | Chinese |
+| `NEBULA_CALC_EN.exe` | Windows x64 | English |
+| `NEBULA_CALC-linux-x86_64` | Linux x86_64 | Chinese |
+| `NEBULA_CALC_EN-linux-x86_64` | Linux x86_64 | English |
 
-Same program, different default language — `--lang zh` / `--lang en` still overrides either one, and no Python installation is needed. The binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*.
+Same program, different default language — `--lang zh` / `--lang en` still overrides any of them, and no Python installation is needed. The Windows binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*. The Linux binaries need the executable bit set after download:
 
-To rebuild both from source:
+```bash
+chmod +x NEBULA_CALC-linux-x86_64
+./NEBULA_CALC-linux-x86_64
+```
+
+To rebuild from source (PyInstaller cannot cross-compile — run this on the OS you want to target, which is what the release workflow does per platform):
 
 ```bash
 python -m pip install pyinstaller
 python build_exe.py
 ```
 
-That writes `dist/NEBULA_CALC.exe` and `dist/NEBULA_CALC_EN.exe`. The English build is only an entry stub that sets `NEBULA_LANG=en` before calling `main()`, so `calculator.py` stays a single source of truth.
+That writes `dist/NEBULA_CALC.exe` / `dist/NEBULA_CALC_EN.exe` on Windows, or `dist/NEBULA_CALC-linux-x86_64` / `dist/NEBULA_CALC_EN-linux-x86_64` on Linux. The English build is only an entry stub that sets `NEBULA_LANG=en` before calling `main()`, so `calculator.py` stays a single source of truth.
 
 ## Keys
 
@@ -269,7 +287,7 @@ Type `nasa` (any case) and press `Enter`:
 - **The cross is a renderer, not a sprite**: two prisms are sampled into a point cloud, rotated, projected with perspective and resolved through a z-buffer; brightness comes from a headlight plus a key light and a specular term, the silhouette is chamfered for a metal rim, and the halo is a cheap bloom pass.
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
 - **NASA is memory-only too**: the access gate, access code, LEO pass, orbit viewport and telemetry never enter the session file; the password flow, grant animation, visual dashboard and English rendering are covered by tests.
-- **Test coverage**: 88 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes.
+- **Test coverage**: 91 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes — run on both Linux and Windows in CI.
 
 ## Files
 
@@ -277,9 +295,11 @@ Type `nasa` (any case) and press `Enter`:
 cui-calculator/
 ├─ calculator.py        # everything, UI included (zh + en)
 ├─ test_calculator.py   # unittest suite, standard library only
-├─ build_exe.py         # builds both release executables
+├─ build_exe.py         # builds both release binaries for the host OS
+├─ install.sh           # Linux per-user installer / uninstaller
 ├─ run-calculator.bat   # Windows launcher, Chinese UI
 ├─ run-calculator-en.bat# Windows launcher, English UI
+├─ .github/workflows/build.yml # CI: tests on both OSes, release on tag
 ├─ LICENSE              # MIT
 ├─ README.md            # English
 └─ README.zh.md         # 简体中文
@@ -290,6 +310,18 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.10
+
+- **Linux support**: Windows and Linux run identical features from the same `calculator.py`, with no platform branches leaking into the UI layer.
+- The input layer takes the POSIX path on Linux/macOS: `termios` raw mode plus `select`, so arrows, `Home`/`End`/`PgUp`/`PgDn`, `Delete`, `F1`–`F8` and `^A`–`^W` all work. Multi-byte UTF-8 (Chinese, box drawing, braille plots) is assembled on byte boundaries and never split mid-character.
+- Mouse clicks (selecting a satellite in the NASA console) use standard SGR reports (`ESC [ < b ; x ; y M`); reporting is switched off and the terminal restored on exit.
+- Clipboard falls back through `wl-copy` → `xclip` → `xsel` → `pbcopy`; when none is installed the calculator degrades silently and only `^V` / F5 do nothing.
+- Session file lives in `%APPDATA%\NebulaCalc` on Windows and `$XDG_STATE_HOME/nebula-calc` (falling back to `~/.local/state`) on Linux.
+- New `install.sh`: copies to `~/.local/share/nebula-calc`, drops `nebula-calc` (Chinese) and `nebula-calc-en` (English) launchers into `~/.local/bin`, adds a desktop entry, and removes everything with `--uninstall` — no sudo at any point.
+- `build_exe.py` now builds for the host OS: `.exe` on Windows, `NEBULA_CALC-linux-x86_64` on Linux with the executable bit set. PyInstaller does not cross-compile.
+- New GitHub Actions workflow: the same 91 tests run on both `ubuntu` and `windows`, and a `v*` tag makes each platform build its own binary before they are published as one release.
+- The 550W `sudo` escalation runs `sh -c` on Linux, with the prompt switching from `PS >` to `$ `.
 
 ### 1.9
 

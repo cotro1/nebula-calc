@@ -1,18 +1,25 @@
-"""Build the Windows executables that ship in GitHub Releases.
+"""Build the self-contained binaries that ship in GitHub Releases.
 
     python build_exe.py
 
-Produces two self-contained binaries:
+Produces two single-file binaries for the host platform:
 
-    dist/NEBULA_CALC.exe      Chinese UI by default
-    dist/NEBULA_CALC_EN.exe   English UI by default
+    Windows:  dist/NEBULA_CALC.exe       dist/NEBULA_CALC_EN.exe
+    Linux:    dist/NEBULA_CALC-linux-x86_64
+              dist/NEBULA_CALC_EN-linux-x86_64
 
 Both are the same program. The English build only sets NEBULA_LANG=en before
 entering main(), so --lang still overrides it on the command line.
+
+PyInstaller cannot cross-compile, so run this on the OS you want to target.
+The release workflow does exactly that, once per platform.
 """
 
 from __future__ import annotations
 
+import os
+import platform
+import shlex
 import shutil
 import subprocess
 import sys
@@ -37,13 +44,29 @@ if __name__ == "__main__":
     sys.exit(calculator.main())
 '''
 
+_ARCH = {
+    "x86_64": "x86_64",
+    "amd64": "x86_64",
+    "aarch64": "aarch64",
+    "arm64": "aarch64",
+}
+
+
+def artifact_suffix() -> str:
+    """Suffix that makes a downloaded binary self-explanatory."""
+    if os.name == "nt":
+        return ".exe"
+    machine = platform.machine().lower()
+    return "-linux-" + _ARCH.get(machine, machine or "unknown")
+
 
 def run(argv: list[str]) -> None:
-    print(">>", subprocess.list2cmdline(argv), flush=True)
+    print(">>", shlex.join(argv), flush=True)
     subprocess.run(argv, check=True, cwd=ROOT)
 
 
-def build(name: str, script: Path, work: Path) -> Path:
+def build(base: str, script: Path, work: Path) -> Path:
+    name = base + artifact_suffix()
     argv = [
         sys.executable,
         "-m",
@@ -64,13 +87,17 @@ def build(name: str, script: Path, work: Path) -> Path:
         "--hidden-import",
         "calculator",
     ]
-    if ICON.exists():
+    # .ico icons are a Windows resource; embedding one in a Linux build does
+    # nothing, so only pass it where the OS can actually use it.
+    if ICON.exists() and os.name == "nt":
         argv += ["--icon", str(ICON)]
     argv.append(str(script))
     run(argv)
-    target = DIST / f"{name}.exe"
+    target = DIST / name
     if not target.exists():
         raise SystemExit(f"build failed: {target} is missing")
+    if os.name != "nt":
+        target.chmod(0o755)
     return target
 
 
@@ -88,7 +115,7 @@ def main() -> int:
     en = build("NEBULA_CALC_EN", en_entry, BUILD / "en")
 
     for path in (zh, en):
-        print(f"   {path.name:22s} {path.stat().st_size / 1048576:6.2f} MiB")
+        print(f"   {path.name:34s} {path.stat().st_size / 1048576:6.2f} MiB")
     return 0
 
 
