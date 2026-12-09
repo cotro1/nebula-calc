@@ -293,18 +293,13 @@ cui-calculator/
 
 ### 1.9
 
-- The NASA easter egg now opens an access portal instead of logging in automatically; the masked access code is `nasa`, wrong codes are rejected in place, `Esc` returns and `^C` exits.
-- Replaced the MOSS-like staged handshake with a star-field portal, a NASA block wordmark and a short `ACCESS GRANTED` transition.
-- Rebuilt the console as a near-visual LEO dashboard: animated Earth with several nested orbital tracks, spacecraft drifting slowly along separate lanes, altitude/velocity/signal/pass/inclination/solar gauges, an S-band waterfall and live ground-station AOS/LOS data.
-- NASA gate and console state remain memory-only and never enter the session file.
-- Two new tests (88 in total).
-
-### 1.8
-
-- New easter egg: type `nasa` for a fake near-Earth-orbit satellite login — TDRS acquisition, ground-station authentication, telemetry sync and LEO-window verification.
-- After login, the calculator becomes a `NASA · LEO FLIGHT CONSOLE` with a NASA block banner, spacecraft/ground-station identity, live orbit/ground/signal telemetry and one CAPCOM transmission.
-- The NASA state is memory-only and is never written to the session file; restarting restores the calculator.
-- Eight new tests (86 in total).
+- New easter egg: type `nasa` for a near-Earth-orbit access portal, then step into a fake mission console.
+- The portal has a NASA block wordmark, a mission-operator card and a masked access code (`nasa`); wrong codes are rejected in place, `Esc` returns and `^C` exits.
+- A short `ACCESS GRANTED` transition leads into `LEO MISSION CONTROL`: an animated orbit viewport (Earth, three nested orbital tracks, seven spacecraft drifting slowly along separate lanes, stars), live altitude/velocity/signal/pass/inclination/solar gauges, an S-band signal waterfall, ground-station AOS/LOS data and a command terminal.
+- Satellites can be clicked for per-spacecraft details; markers never overlap.
+- NASA gate and console state remain memory-only and never enter the session file; restarting restores the calculator.
+- New app icon (four-point sparkle) wired into both Windows builds.
+- Thirteen new tests (91 in total).
 
 ### 1.7
 

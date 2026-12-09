@@ -21,6 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
 BUILD = ROOT / "build"
+ICON = ROOT / "icon.ico"
 
 # Entry point for the English build. Kept as a stub so calculator.py stays a
 # single source of truth and never grows a build-only branch.
@@ -43,29 +44,30 @@ def run(argv: list[str]) -> None:
 
 
 def build(name: str, script: Path, work: Path) -> Path:
-    run(
-        [
-            sys.executable,
-            "-m",
-            "PyInstaller",
-            "--onefile",
-            "--console",
-            "--noconfirm",
-            "--name",
-            name,
-            "--distpath",
-            str(DIST),
-            "--workpath",
-            str(work),
-            "--specpath",
-            str(work),
-            "--paths",
-            str(ROOT),
-            "--hidden-import",
-            "calculator",
-            str(script),
-        ]
-    )
+    argv = [
+        sys.executable,
+        "-m",
+        "PyInstaller",
+        "--onefile",
+        "--console",
+        "--noconfirm",
+        "--name",
+        name,
+        "--distpath",
+        str(DIST),
+        "--workpath",
+        str(work),
+        "--specpath",
+        str(work),
+        "--paths",
+        str(ROOT),
+        "--hidden-import",
+        "calculator",
+    ]
+    if ICON.exists():
+        argv += ["--icon", str(ICON)]
+    argv.append(str(script))
+    run(argv)
     target = DIST / f"{name}.exe"
     if not target.exists():
         raise SystemExit(f"build failed: {target} is missing")
