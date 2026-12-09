@@ -437,6 +437,28 @@ class SessionTests(unittest.TestCase):
             self.assertFalse(loaded.moss)
             self.assertEqual(loaded.moss_lines, [])
 
+    def test_nasa_mode_is_not_persisted(self):
+        state = c.State()
+        plan = c.NasaLinkPlan("ISS", "WHITE SANDS", "0xDEADBEEF")
+        c.activate_nasa(state, plan, random.Random(3))
+        state.nasa_login = True
+        state.nasa_pw = "secret"
+        state.nasa_pw_error = "ACCESS DENIED"
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "session.json")
+            self.assertTrue(c.save_session(state, path))
+            with open(path, encoding="utf-8") as handle:
+                raw = handle.read()
+            self.assertNotIn("nasa", raw.lower())
+            loaded = c.State()
+            self.assertTrue(c.load_session(loaded, path))
+            self.assertFalse(loaded.nasa)
+            self.assertFalse(loaded.nasa_login)
+            self.assertEqual(loaded.nasa_pw, "")
+            self.assertEqual(loaded.nasa_pw_error, "")
+            self.assertEqual(loaded.nasa_message, "")
+            self.assertEqual(loaded.nasa_session, "0x00000000")
+
 
 class MossTests(unittest.TestCase):
     def test_trigger_is_exact_and_case_insensitive(self):
@@ -643,6 +665,215 @@ class MossTests(unittest.TestCase):
         self.assertTrue(activated[0].moss)
         quote_lines = [line for line in activated[0].moss_lines if line.startswith("MOSS > ")]
         self.assertEqual(len(quote_lines), 1)
+
+
+class NasaTests(unittest.TestCase):
+    """The NASA access gate and the visual LEO mission dashboard."""
+
+    def test_trigger_is_exact_and_case_insensitive(self):
+        for text in ("nasa", "NASA", " Nasa ", "\tNASA\n"):
+            self.assertTrue(c.is_nasa_trigger(text), text)
+        for text in ("nas", "nasa1", "nasa calc", "", "sin(nasa)"):
+            self.assertFalse(c.is_nasa_trigger(text), text)
+
+    def test_plan_and_activation_prepare_the_dashboard(self):
+        rng = random.Random(7)
+        plan = c.make_nasa_plan(rng)
+        self.assertIn(plan.craft, c.NASA_CRAFT)
+        self.assertIn(plan.station, c.NASA_STATIONS)
+        self.assertRegex(plan.session, r"^0x[0-9A-F]{8}$")
+
+        state = c.State()
+        c.activate_nasa(state, plan, rng)
+        self.assertTrue(state.nasa)
+        self.assertFalse(state.moss)
+        self.assertFalse(state.nasa_login)
+        self.assertEqual(state.nasa_craft, plan.craft)
+        self.assertEqual(state.nasa_station, plan.station)
+        self.assertEqual(state.nasa_session, plan.session)
+        self.assertIn(state.nasa_message, c.NASA_MESSAGES)
+        self.assertEqual(state.nasa_pw, "")
+        self.assertEqual(state.nasa_pw_error, "")
+
+    def test_access_gate_requires_the_nasa_code(self):
+        palette = c.Palette(False)
+        state = c.State(nasa_login=True)
+        for cols, rows in ((40, 16), (40, 30), (88, 30), (110, 34), (120, 40)):
+            lines = c.nasa_gate_frame(state, palette, cols, rows, 7)
+            self.assertEqual(len(lines), rows, (cols, rows))
+            for line in lines:
+                self.assertLessEqual(c.text_width(line), cols, (cols, rows))
+            joined = "\n".join(lines)
+            self.assertIn("MISSION OPERATOR ACCESS", joined)
+            self.assertIn("ACCESS CODE", joined)
+            self.assertIn("HINT · THE AGENCY", joined)
+            self.assertIn("ENTER AUTHENTICATE", joined)
+            self.assertNotIn("▰", joined)
+            self.assertNotIn("550W", joined)
+
+        state.nasa_pw = "nasa"
+        masked = "\n".join(c.nasa_gate_frame(state, palette, 110, 34, 7))
+        self.assertIn("••••", masked)
+        self.assertNotIn("> nasa", masked)
+
+        state.nasa_pw_error = "ACCESS DENIED · CODE NOT RECOGNIZED"
+        denied = "\n".join(c.nasa_gate_frame(state, palette, 110, 34, 7))
+        self.assertIn("ACCESS DENIED · CODE NOT RECOGNIZED", denied)
+
+    def test_nasa_start_rejects_a_wrong_code_then_accepts_nasa(self):
+        state = c.State()
+        palette = c.Palette(False, backdrop=(9, 14, 26))
+        plan = c.NasaLinkPlan("TERRA", "MADRID", "0xCAFEBABE")
+        seen_errors = []
+
+        class GateReader:
+            def __init__(self):
+                self.keys = iter(("x", "enter", "n", "a", "s", "a", "enter"))
+
+            def poll(self, timeout=None):
+                return next(self.keys, "ctrl+c")
+
+        def fake_present(lines, palette, first=False):
+            seen_errors.append(state.nasa_pw_error)
+
+        def fake_nasa_connect(state, palette, reader=None, rng=None):
+            palette.backdrop = c.NASA_BG
+            return plan
+
+        with mock.patch.multiple(
+            c,
+            present=fake_present,
+            term_size=lambda: (110, 34),
+            nasa_connect=fake_nasa_connect,
+        ):
+            with mock.patch.object(c.sys, "stdout", mock.Mock()):
+                self.assertTrue(
+                    c.nasa_start(state, palette, reader=GateReader(), rng=random.Random(5))
+                )
+
+        self.assertIn("ACCESS DENIED · CODE NOT RECOGNIZED", seen_errors)
+        self.assertTrue(state.nasa)
+        self.assertFalse(state.nasa_login)
+        self.assertFalse(state.moss)
+        self.assertEqual(state.nasa_craft, "TERRA")
+        self.assertEqual(state.nasa_station, "MADRID")
+        self.assertEqual(palette.backdrop, c.NASA_BG)
+
+    def test_escape_cancels_the_gate_and_restores_the_calculator(self):
+        state = c.State()
+        palette = c.Palette(False, backdrop=(9, 14, 26))
+
+        class EscReader:
+            def poll(self, timeout=None):
+                return "esc"
+
+        with mock.patch.multiple(
+            c,
+            present=lambda *args, **kwargs: None,
+            term_size=lambda: (88, 30),
+        ):
+            with mock.patch.object(c.sys, "stdout", mock.Mock()):
+                self.assertFalse(c.nasa_start(state, palette, reader=EscReader()))
+
+        self.assertFalse(state.nasa)
+        self.assertFalse(state.nasa_login)
+        self.assertEqual(state.nasa_pw, "")
+        self.assertEqual(palette.backdrop, (9, 14, 26))
+
+    def test_grant_transition_is_visual_and_fits(self):
+        palette = c.Palette(False)
+        plan = c.NasaLinkPlan("AQUA", "GOLDSTONE", "0x1234ABCD")
+        for cols, rows in ((40, 16), (88, 30), (120, 40)):
+            for tick in (0, 5, 11):
+                frame = c.nasa_grant_frame(cols, rows, palette, plan, tick)
+                self.assertEqual(len(frame), rows, (cols, rows, tick))
+                for line in frame:
+                    self.assertLessEqual(c.text_width(line), cols, (cols, rows, tick))
+                joined = "\n".join(frame)
+                self.assertIn("ACCESS GRANTED", joined)
+                self.assertIn("LEO CONSOLE ONLINE", joined)
+                self.assertIn("N A S A", joined)
+
+    def test_visual_console_frames_fit_and_hide_the_calculator_panels(self):
+        palette = c.Palette(False)
+        for cols in (40, 52, 66, 76, 88, 110, 120):
+            for rows in (16, 20, 24, 30, 40):
+                state = c.State(nasa=True)
+                state.nasa_craft = "ISS"
+                state.nasa_station = "WHITE SANDS"
+                state.nasa_session = "0xDEADBEEF"
+                state.nasa_message = "ORBIT STABLE · GO FOR CONSOLE"
+                lines = c.build_frame(state, palette, cols, rows, 0.0)
+                self.assertLessEqual(len(lines), rows, (cols, rows))
+                for line in lines:
+                    self.assertLessEqual(c.text_width(line), cols, (cols, rows))
+                joined = "\n".join(lines)
+                self.assertNotIn("HISTORY", joined)
+                self.assertNotIn("EXPRESSION", joined)
+                self.assertNotIn("NASA://", joined)
+                self.assertIn("ORBITAL VIEW", joined)
+                self.assertIn("TELEMETRY", joined)
+                self.assertIn("ALT", joined)
+                self.assertIn("SIG", joined)
+                if cols >= 76:
+                    self.assertIn("EARTH", joined)
+
+    def test_run_app_routes_the_nasa_trigger(self):
+        activated = []
+
+        class FakeReader:
+            def __init__(self):
+                self.keys = iter(("n", "a", "s", "a", "enter", None, None, "ctrl+c"))
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def poll(self, timeout=None):
+                return next(self.keys, "ctrl+c")
+
+        class FakeOut:
+            def isatty(self):
+                return True
+
+            def write(self, text):
+                pass
+
+            def flush(self):
+                pass
+
+        class FakeIn:
+            def isatty(self):
+                return True
+
+        def fake_nasa_start(state, palette, reader=None):
+            activated.append(state)
+            c.activate_nasa(
+                state,
+                c.NasaLinkPlan("ISS", "WHITE SANDS", "0x11111111"),
+                random.Random(1),
+            )
+            return True
+
+        with mock.patch.multiple(
+            c,
+            RawInput=FakeReader,
+            splash=lambda *args: None,
+            draw=lambda *args, **kwargs: None,
+            save_session=lambda *args, **kwargs: True,
+            enable_vt=lambda: None,
+            term_size=lambda: (88, 30),
+            nasa_start=fake_nasa_start,
+        ):
+            with mock.patch.object(c.sys, "stdout", FakeOut()):
+                with mock.patch.object(c.sys, "stdin", FakeIn()):
+                    self.assertEqual(c.run_app(False, persist=True), 0)
+
+        self.assertEqual(len(activated), 1)
+        self.assertTrue(activated[0].nasa)
+        self.assertFalse(activated[0].moss)
 
 
 class CrossTests(unittest.TestCase):
@@ -909,6 +1140,25 @@ class LanguageTests(unittest.TestCase):
         state.moss_cmd = "Get-Date"
         frames.append(c.build_moss_frame(state, palette, 100, 30, 0.0))
 
+        for lines in frames:
+            leaks = [line for line in lines if self.HAN.search(c.ANSI_RE.sub("", line))]
+            self.assertEqual(leaks, [], "leaked %r" % (leaks[:2],))
+
+    def test_english_nasa_frames_have_no_chinese(self):
+        c.set_lang("en")
+        palette = c.Palette(False)
+        plan = c.NasaLinkPlan("ISS", "WHITE SANDS", "0x12345678")
+        gate_state = c.State(nasa_login=True)
+        console_state = c.State(nasa=True)
+        console_state.nasa_craft = "ISS"
+        console_state.nasa_station = "WHITE SANDS"
+        console_state.nasa_session = "0x12345678"
+        console_state.nasa_message = "ORBIT STABLE · GO FOR CONSOLE"
+        frames = [
+            c.nasa_gate_frame(gate_state, palette, 100, 30, 5),
+            c.nasa_grant_frame(100, 30, palette, plan, 5),
+            c.build_nasa_frame(console_state, palette, 100, 30, 0.0),
+        ]
         for lines in frames:
             leaks = [line for line in lines if self.HAN.search(c.ANSI_RE.sub("", line))]
             self.assertEqual(leaks, [], "leaked %r" % (leaks[:2],))

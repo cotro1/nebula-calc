@@ -25,7 +25,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.7"
+VERSION = "1.9"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -722,6 +722,16 @@ class State:
     moss_banned: bool = False
     # 密码错误后红字停留展示的倒计时（>0 表示展示中，结束后自动踢回计算器）
     moss_deny_tick: int = 0
+    # NASA LEO console is also memory-only and restored by a restart.
+    nasa: bool = False
+    nasa_login: bool = False
+    nasa_pw: str = ""
+    nasa_pw_error: str = ""
+    nasa_tick: int = 0
+    nasa_craft: str = "ISS"
+    nasa_station: str = "WHITE SANDS"
+    nasa_session: str = "0x00000000"
+    nasa_message: str = ""
 
 
 def _finite_number(value) -> bool:
@@ -1922,6 +1932,10 @@ def hint_rows(
 def build_frame(st: State, pal: Palette, cols: int, rows: int, phase: float = 0.0):
     if st.moss:
         return build_moss_frame(st, pal, cols, rows, phase)
+    if st.nasa_login:
+        return nasa_gate_frame(st, pal, cols, rows, st.nasa_tick)
+    if st.nasa:
+        return build_nasa_frame(st, pal, cols, rows, phase)
     width = min(max(cols - 2, 36), 88)
     if (cols - width) % 2:
         width -= 1  # keep the frame exactly on the screen's centre line
@@ -1983,6 +1997,8 @@ def draw(st: State, pal: Palette, first: bool = False) -> None:
     cols, rows = term_size()
     if st.moss:
         st.moss_tick += 1
+    elif st.nasa or st.nasa_login:
+        st.nasa_tick += 1
     elif st.cursed:
         st.curse_tick += 1
     lines = build_frame(st, pal, cols, rows, st.shimmer)
@@ -1992,7 +2008,7 @@ def draw(st: State, pal: Palette, first: bool = False) -> None:
     base = pal.background
     rendered = []
     for row, line in enumerate(lines):
-        if st.moss:
+        if st.moss or st.nasa or st.nasa_login:
             padding = max(0, cols - visible_width(line))
             rendered.append(base + line + " " * padding + pal.reset)
             continue
@@ -3897,6 +3913,10 @@ def run_powershell(cmd: str, st: State, timeout: float = 15.0) -> None:
 
 
 def activate_moss(st: State) -> None:
+    st.nasa = False
+    st.nasa_login = False
+    st.nasa_pw = ""
+    st.nasa_pw_error = ""
     st.moss = True
     st.moss_lines = [t(line) for line in MOSS_BOOT_LINES]
     st.moss_tick = 0
@@ -4063,6 +4083,622 @@ def _handle_moss_key(key: str, st: State) -> None:
     if key is not None and len(key) == 1 and not key.startswith("ctrl") and key not in ("enter", "tab"):
         st.moss_cmd += key
         return
+
+
+# --------------------------------------------------------------------------
+# easter egg: NASA near-Earth-orbit satellite login
+# --------------------------------------------------------------------------
+
+NASA_BG = (2, 7, 20)
+NASA_BLUE = (58, 134, 255)
+NASA_CYAN = (126, 214, 255)
+NASA_RED = (252, 61, 41)
+NASA_WHITE = (235, 244, 255)
+NASA_STAR = (58, 74, 118)
+NASA_DIM = (92, 118, 170)
+NASA_TRIGGER = "nasa"
+NASA_CODE = "nasa"
+NASA_STATIONS = ("WHITE SANDS", "GOLDSTONE", "MADRID", "CANBERRA")
+NASA_CRAFT = ("ISS", "AQUA", "TERRA", "LANDSAT-9", "SENTINEL-6")
+NASA_MESSAGES = (
+    "ORBIT STABLE · GO FOR CONSOLE",
+    "SOLAR ARRAY CURRENT NOMINAL",
+    "ATTITUDE CONTROL · CMG MODE",
+    "NEXT PASS WINDOW 00:42:17",
+    "NEAR-EARTH NETWORK HAS THE BIRD",
+    "Ku-BAND DOWNLINK LOCKED",
+)
+NASA_ART = [
+    "███╗   ██╗ █████╗ ███████╗ █████╗",
+    "████╗  ██║██╔══██╗██╔════╝██╔══██╗",
+    "██╔██╗ ██║███████║███████╗███████║",
+    "██║╚██╗██║██╔══██║╚════██║██╔══██║",
+    "██║ ╚████║██║  ██║███████║██║  ██║",
+    "╚═╝  ╚═══╝╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝",
+]
+
+
+@dataclass
+class NasaLinkPlan:
+    """One fake LEO pass, used by the login gate and the console."""
+
+    craft: str = NASA_CRAFT[0]
+    station: str = NASA_STATIONS[0]
+    session: str = "0x00000000"
+
+
+def is_nasa_trigger(text: str) -> bool:
+    return text.strip().lower() == NASA_TRIGGER
+
+
+def make_nasa_plan(rng=None) -> NasaLinkPlan:
+    rng = rng or random
+    return NasaLinkPlan(
+        craft=rng.choice(NASA_CRAFT),
+        station=rng.choice(NASA_STATIONS),
+        session=f"0x{rng.getrandbits(32):08X}",
+    )
+
+
+def _nasa_title_art(rows: int, width: int) -> list[str]:
+    art = _fit_art_width(NASA_ART, width)
+    budget = max(3, rows - 9)
+    if len(art) > budget:
+        art = _art_block(_scale_art(art, width, budget))
+    return art
+
+
+def _nasa_star_char(row: int, col: int, tick: int) -> str:
+    value = (col * 374761393 + row * 668265263 + (tick // 4) * 1442695041) & 0xFFFFFFFF
+    value = ((value ^ (value >> 13)) * 1274126177) & 0xFFFFFFFF
+    if value % 31 == 0:
+        return "✦" if value % 7 == 0 else "·"
+    if value % 97 == 0:
+        return "·"
+    return " "
+
+
+def _nasa_star_text(row: int, start: int, length: int, tick: int) -> str:
+    return "".join(_nasa_star_char(row, start + i, tick) for i in range(max(0, length)))
+
+
+def _nasa_star_segment(row: int, start: int, length: int, tick: int, pal: Palette) -> str:
+    if length <= 0:
+        return ""
+    return pal.style(NASA_STAR, dim=True) + _nasa_star_text(row, start, length, tick) + pal.reset
+
+
+def _nasa_star_line(row: int, cols: int, tick: int, pal: Palette) -> str:
+    return _nasa_star_segment(row, 0, cols, tick, pal)
+
+
+def _nasa_overlay(content: list[str], cols: int, rows: int, tick: int, pal: Palette) -> list[str]:
+    """Centre styled content over a twinkling star field."""
+    content = content[:rows]
+    top = max(0, (rows - len(content)) // 2)
+    lines = []
+    for row in range(rows):
+        index = row - top
+        if 0 <= index < len(content):
+            line = content[index]
+            width = visible_width(line)
+            left = max(0, (cols - width) // 2)
+            right = max(0, cols - left - width)
+            lines.append(
+                _nasa_star_segment(row, 0, left, tick, pal)
+                + line
+                + _nasa_star_segment(row, left + width, right, tick, pal)
+            )
+        else:
+            lines.append(_nasa_star_line(row, cols, tick, pal))
+    return lines
+
+
+def _nasa_sides(left, right, width: int, pal: Palette) -> str:
+    left_w = sum(text_width(text) for text, _ in left)
+    right_w = sum(text_width(text) for text, _ in right)
+    if not right or left_w + right_w + 1 > width:
+        return seg_row(left, width, reset=pal.reset)
+    gap = max(1, width - left_w - right_w)
+    return (
+        seg_row(left, left_w, reset=pal.reset)
+        + " " * gap
+        + seg_row(right, right_w, reset=pal.reset)
+    )
+
+
+def _nasa_gate_card(st: State, pal: Palette, cols: int, tick: int) -> list[str]:
+    card_w = min(max(cols - 4, 32), 64)
+    if card_w > cols:
+        card_w = cols
+    mask = "•" * len(st.nasa_pw)
+    cursor = "█" if (tick // 3) % 2 == 0 else " "
+    if mask:
+        field = [(mask + cursor, pal.style(NASA_WHITE, bold=True))]
+    else:
+        field = [(cursor, pal.style(NASA_WHITE, bold=True)), ("  ENTER CODE", pal.style(NASA_DIM, dim=True))]
+    if st.nasa_pw_error:
+        error_text = st.nasa_pw_error
+        if text_width(error_text) > card_w - 6:
+            error_text = "ACCESS DENIED"
+        note = [(error_text, pal.style(NASA_RED, bold=True))]
+    else:
+        note = [("HINT · THE AGENCY", pal.style(NASA_DIM, dim=True))]
+    return [
+        border_top(card_w, "MISSION OPERATOR ACCESS", pal, NASA_BLUE),
+        box_row(
+            [
+                ("OPERATOR  ", pal.style(C["muted"])),
+                ("LEO MISSION CONTROL", pal.style(NASA_WHITE, bold=True)),
+            ],
+            card_w,
+            pal,
+        ),
+        box_row([], card_w, pal),
+        box_row([("ACCESS CODE", pal.style(C["muted"]))], card_w, pal),
+        box_row(field, card_w, pal),
+        box_row(note, card_w, pal),
+        border_bottom(card_w, pal),
+    ]
+
+
+def nasa_gate_frame(st: State, pal: Palette, cols: int, rows: int, tick: int = 0):
+    """A NASA access portal: stars, the NASA wordmark and an access-code card."""
+    content = []
+    art_budget = max(0, rows - 10)
+    if art_budget >= 3:
+        art_width = min(cols, min(max(cols - 8, 34), 72))
+        art = _nasa_title_art(rows, art_width)
+        art = art[:art_budget]
+        for row, line in enumerate(art):
+            ratio = row / max(1, len(art) - 1)
+            rgb = (
+                round(54 + (214 - 54) * ratio),
+                round(128 + (240 - 128) * ratio),
+                round(255 - 18 * ratio),
+            )
+            content.append(pal.style(rgb, bold=True) + line.rstrip() + pal.reset)
+        if rows >= 22:
+            subtitle = cut_text("N E A R - E A R T H   O R B I T   O P E R A T I O N S", cols)
+            content.append(pal.style(NASA_CYAN, bold=True) + subtitle + pal.reset)
+        content.append("")
+    elif rows >= 11:
+        content.append(pal.style(NASA_BLUE, bold=True) + "N A S A" + pal.reset)
+        content.append("")
+
+    content.extend(_nasa_gate_card(st, pal, cols, tick))
+    content.append("")
+    hint = cut_text("ENTER AUTHENTICATE · ESC RETURN · TDRS-EAST", cols)
+    content.append(pal.style(NASA_DIM, dim=True) + hint + pal.reset)
+    return _nasa_overlay(content, cols, rows, tick, pal)
+
+
+def nasa_grant_frame(cols: int, rows: int, pal: Palette, plan: NasaLinkPlan, tick: int = 0):
+    """A short, visual access-granted transition."""
+    card_w = min(max(cols - 4, 32), 64)
+    if card_w > cols:
+        card_w = cols
+    track_w = max(8, card_w - 6)
+    pos = (tick * 3) % track_w
+    track = [
+        ("·" * pos, pal.style(NASA_DIM, dim=True)),
+        ("◆", pal.style((251, 191, 36), bold=True)),
+        ("·" * max(0, track_w - pos - 1), pal.style(NASA_DIM, dim=True)),
+    ]
+    content = [
+        pal.style(NASA_BLUE, bold=True) + "N A S A" + pal.reset,
+        seg_row(track, track_w, align="center", reset=pal.reset),
+        "",
+        border_top(card_w, "ACCESS GRANTED", pal, C["green"]),
+        box_row(
+            [("MISSION OPERATOR VERIFIED", pal.style(NASA_WHITE, bold=True))],
+            card_w,
+            pal,
+        ),
+        box_row([("LEO CONSOLE ONLINE", pal.style(NASA_CYAN, bold=True))], card_w, pal),
+        border_bottom(card_w, pal),
+        "",
+        pal.style(NASA_DIM, dim=True)
+        + cut_text(f"TDRS-EAST · {plan.craft} · {plan.station}", cols)
+        + pal.reset,
+    ]
+    return _nasa_overlay(content, cols, rows, tick, pal)
+
+
+def _nasa_header(st: State, pal: Palette, width: int, rows: int) -> list[str]:
+    if width >= 62:
+        left = [
+            ("NASA", pal.style(NASA_BLUE, bold=True)),
+            (" // LEO MISSION CONTROL", pal.style(NASA_WHITE, bold=True)),
+        ]
+        right = [(f"{st.nasa_craft} · {st.nasa_station}", pal.style(NASA_CYAN))]
+    else:
+        left = [
+            ("NASA", pal.style(NASA_BLUE, bold=True)),
+            (f" // LEO · {st.nasa_craft}", pal.style(NASA_WHITE, bold=True)),
+        ]
+        right = []
+    out = [_nasa_sides(left, right, width, pal)]
+    if rows >= 24:
+        if width >= 60:
+            left = [("LIVE ORBITAL TELEMETRY", pal.style(C["muted"]))]
+            left.append((" · TDRS-EAST", pal.style(NASA_DIM, dim=True)))
+            right = [(f"{st.nasa_session} · LINK 98%", pal.style(NASA_DIM, dim=True))]
+        else:
+            left = [("LIVE ORBITAL TELEMETRY", pal.style(C["muted"]))]
+            right = []
+        out.append(_nasa_sides(left, right, width, pal))
+    return out
+
+
+def _nasa_footer(st: State, pal: Palette, width: int) -> str:
+    message = "● " + (st.nasa_message or "TELEMETRY LINK ACTIVE")
+    full_right = "^C EXIT · RESTART TO RESTORE"
+    if width >= 62:
+        left_w = width - text_width(full_right) - 1
+        left = [(cut_text(message, max(8, left_w)), pal.style(C["green"]))]
+        right = [(full_right, pal.style(NASA_DIM, dim=True))]
+        return _nasa_sides(left, right, width, pal)
+    short_right = "^C EXIT"
+    left_w = width - text_width(short_right) - 1
+    if left_w >= 12:
+        left = [(cut_text(message, left_w), pal.style(C["green"]))]
+        right = [(short_right, pal.style(NASA_DIM, dim=True))]
+        return _nasa_sides(left, right, width, pal)
+    return seg_row([(cut_text(message, width), pal.style(C["green"]))], width, reset=pal.reset)
+
+
+def _nasa_grid_segments(grid, styles, width: int, style_map) -> list[list[tuple[str, str]]]:
+    rows = []
+    for y in range(len(grid)):
+        segments = []
+        x = 0
+        while x < width:
+            style_id = styles[y][x]
+            end = x + 1
+            while end < width and styles[y][end] == style_id:
+                end += 1
+            segments.append(("".join(grid[y][x:end]), style_map.get(style_id, "")))
+            x = end
+        rows.append(segments)
+    return rows
+
+
+def _nasa_orbit_segments(width: int, height: int, tick: int, pal: Palette):
+    width = max(8, width)
+    height = max(3, height)
+    grid = [[" "] * width for _ in range(height)]
+    styles = [[None] * width for _ in range(height)]
+
+    for y in range(height):
+        for x in range(width):
+            char = _nasa_star_char(y, x, tick)
+            if char != " ":
+                grid[y][x] = char
+                styles[y][x] = "star"
+
+    cx = (width - 1) / 2.0
+    cy = (height - 1) / 2.0
+    orbit_x = max(4.0, width / 2.0 - 1.5)
+    orbit_y = max(1.5, height / 2.0 - 0.5)
+    for step in range(360):
+        angle = math.radians(step)
+        x = round(cx + orbit_x * math.cos(angle))
+        y = round(cy + orbit_y * math.sin(angle))
+        if 0 <= x < width and 0 <= y < height:
+            grid[y][x] = "·"
+            styles[y][x] = "orbit"
+
+    earth_x = max(2.0, min(width / 5.0, 9.0))
+    earth_y = max(1.0, min(height / 4.0, 4.0))
+    for y in range(height):
+        for x in range(width):
+            dx = (x - cx) / earth_x
+            dy = (y - cy) / earth_y
+            dist = dx * dx + dy * dy
+            if dist <= 1.0:
+                if dist < 0.35:
+                    grid[y][x] = "▓"
+                    styles[y][x] = "earth_core"
+                elif dist < 0.72:
+                    grid[y][x] = "▒"
+                    styles[y][x] = "earth_mid"
+                else:
+                    grid[y][x] = "░"
+                    styles[y][x] = "earth_edge"
+
+    label = "EARTH"
+    if width >= int(earth_x * 2 + len(label)) and height >= 3:
+        start = int(round(cx)) - len(label) // 2
+        for index, char in enumerate(label):
+            x = start + index
+            if 0 <= x < width:
+                grid[int(round(cy))][x] = char
+                styles[int(round(cy))][x] = "label"
+
+    angle = -0.6 + tick * 0.11
+    sat_x = round(cx + orbit_x * math.cos(angle))
+    sat_y = round(cy + orbit_y * math.sin(angle))
+    if 0 <= sat_x < width and 0 <= sat_y < height:
+        grid[sat_y][sat_x] = "◆"
+        styles[sat_y][sat_x] = "satellite"
+
+    style_map = {
+        None: "",
+        "star": pal.style(NASA_STAR, dim=True),
+        "orbit": pal.style(NASA_DIM, dim=True),
+        "earth_edge": pal.style((35, 92, 158)),
+        "earth_mid": pal.style((48, 121, 196)),
+        "earth_core": pal.style((72, 158, 228)),
+        "label": pal.style(NASA_WHITE, bold=True),
+        "satellite": pal.style((251, 191, 36), bold=True),
+    }
+    return _nasa_grid_segments(grid, styles, width, style_map)
+
+
+def _nasa_bar(ratio: float, width: int) -> str:
+    width = max(1, width)
+    filled = round(max(0.0, min(1.0, ratio)) * width)
+    return "▰" * filled + "▱" * (width - filled)
+
+
+def _nasa_signal_rows(width: int, height: int, tick: int, pal: Palette):
+    """A calm animated S-band waterfall for the spare telemetry space."""
+    ramp = " ·:░▒▓"
+    rows = []
+    for y in range(max(0, height)):
+        chars = []
+        for x in range(max(1, width)):
+            value = (
+                math.sin(x * 0.22 + tick * 0.15 + y * 0.47)
+                + math.sin(x * 0.09 - tick * 0.07 + y * 0.31)
+                + 2.0
+            ) / 4.0
+            index = int(max(0.0, min(1.0, value)) * (len(ramp) - 1))
+            chars.append(ramp[index])
+        rows.append([("".join(chars), pal.style((42, 112, 190), dim=True))])
+    return rows
+
+
+def _nasa_telemetry_segments(st: State, width: int, pal: Palette, height: int = 0):
+    width = max(10, width)
+    phase = st.nasa_tick / 18.0
+    altitude = 408.4 + 2.8 * math.sin(phase * 0.9 + 0.4)
+    velocity = 7.660 + 0.006 * math.cos(phase * 1.2)
+    inclination = 51.64 + 0.03 * math.sin(phase * 0.4)
+    signal = 0.94 + 0.04 * math.sin(phase * 1.6)
+    solar = 18.7 + 0.5 * math.sin(phase * 0.7)
+    aos = 12 + (st.nasa_tick // 20) % 47
+    los = 8 + (st.nasa_tick // 23) % 53
+    pass_ratio = ((st.nasa_tick * 0.7) % 100) / 100.0
+
+    bar_w = max(4, min(14, width - 14))
+    signal_color = C["green"] if signal >= 0.9 else C["amber"]
+
+    def gauge(label: str, value: str, ratio: float, color) -> list[tuple[str, str]]:
+        return [
+            (f"{label:<4}", pal.style(C["muted"])),
+            (f"{value:>8}", pal.style(NASA_WHITE, bold=True)),
+            (" ", ""),
+            (_nasa_bar(ratio, bar_w), pal.style(color)),
+        ]
+
+    rows = [
+        gauge("ALT", f"{altitude:.1f}km", (altitude - 380.0) / 60.0, NASA_CYAN),
+        gauge("VEL", f"{velocity:.2f}km/s", (velocity - 7.5) / 0.3, C["green"]),
+        gauge("SIG", f"{signal * 100:.0f}%", signal, signal_color),
+        gauge("PASS", f"{pass_ratio * 100:.0f}%", pass_ratio, C["amber"]),
+        gauge("INC", f"{inclination:.1f}°", inclination / 90.0, C["violet"]),
+        gauge("SOL", f"{solar:.1f}A", solar / 30.0, C["amber"]),
+    ]
+    if width >= 33:
+        aos_text = f" · AOS 00:{aos:02d}"
+        los_text = f" · LOS 00:{los:02d}"
+        ground = [
+            ("GROUND  ", pal.style(C["muted"])),
+            (st.nasa_station, pal.style(NASA_WHITE)),
+            (aos_text, pal.style(NASA_DIM, dim=True)),
+        ]
+        if width >= text_width("GROUND  " + st.nasa_station + aos_text + los_text):
+            ground.append((los_text, pal.style(NASA_DIM, dim=True)))
+        rows.append(ground)
+    else:
+        rows.append(
+            [
+                ("GS  ", pal.style(C["muted"])),
+                (st.nasa_station, pal.style(NASA_WHITE)),
+            ]
+        )
+        rows.append(
+            [
+                ("AOS  ", pal.style(C["muted"])),
+                (f"00:{aos:02d}", pal.style(NASA_CYAN)),
+            ]
+        )
+    if height:
+        spare = height - len(rows)
+        if spare >= 4:
+            rows.append([])
+            rows.append([("SIGNAL · S-BAND", pal.style(C["muted"]))])
+            wave_h = min(16, spare - 2)
+            rows.extend(_nasa_signal_rows(width, wave_h, st.nasa_tick, pal))
+    return rows
+
+
+def _nasa_panel(title: str, width: int, height: int, pal: Palette, accent, rows):
+    width = max(12, width)
+    height = max(2, height)
+    inner_h = height - 2
+    lines = [border_top(width, title, pal, accent)]
+    usable = list(rows)[:inner_h]
+    for row in usable:
+        lines.append(box_row(row, width, pal))
+    for _ in range(inner_h - len(usable)):
+        lines.append(box_row([], width, pal))
+    lines.append(border_bottom(width, pal))
+    return lines
+
+
+def build_nasa_frame(st: State, pal: Palette, cols: int, rows: int, phase: float = 0.0):
+    """The visual LEO dashboard: an orbit viewport plus live telemetry gauges."""
+    width = min(max(cols - 1, 36), 110)
+    margin = " " * max(0, (cols - width) // 2)
+    header = _nasa_header(st, pal, width, rows)
+    blank_after = 1 if rows >= 18 else 0
+    main_h = max(4, rows - len(header) - 1 - blank_after)
+    tick = st.nasa_tick
+
+    if width >= 76 and main_h >= 9:
+        left_w = max(40, min(width - 31, int(width * 0.60)))
+        right_w = width - left_w - 1
+        left = _nasa_panel(
+            "ORBITAL VIEW",
+            left_w,
+            main_h,
+            pal,
+            NASA_BLUE,
+            _nasa_orbit_segments(left_w - 6, main_h - 2, tick, pal),
+        )
+        right = _nasa_panel(
+            "TELEMETRY",
+            right_w,
+            main_h,
+            pal,
+            NASA_CYAN,
+            _nasa_telemetry_segments(st, right_w - 6, pal, main_h - 2),
+        )
+        main = [left_line + " " + right_line for left_line, right_line in zip(left, right)]
+    else:
+        orbit_h = max(2, min(main_h - 2, max(4, (main_h + 1) // 2)))
+        telemetry_h = main_h - orbit_h
+        main = _nasa_panel(
+            "ORBITAL VIEW",
+            width,
+            orbit_h,
+            pal,
+            NASA_BLUE,
+            _nasa_orbit_segments(width - 6, orbit_h - 2, tick, pal),
+        )
+        main += _nasa_panel(
+            "TELEMETRY",
+            width,
+            telemetry_h,
+            pal,
+            NASA_CYAN,
+            _nasa_telemetry_segments(st, width - 6, pal, telemetry_h - 2),
+        )
+
+    out = header + main
+    if blank_after:
+        out.append("")
+    out.append(_nasa_footer(st, pal, width))
+    if len(out) < rows:
+        pad = (rows - len(out)) // 2
+        out = [""] * pad + out
+    out = out[:rows]
+    return [margin + line for line in out]
+
+
+def activate_nasa(st: State, plan: NasaLinkPlan | None = None, rng=None) -> None:
+    rng = rng or random
+    plan = plan or make_nasa_plan(rng)
+    st.moss = False
+    st.nasa_login = False
+    st.nasa = True
+    st.nasa_pw = ""
+    st.nasa_pw_error = ""
+    st.nasa_craft = plan.craft
+    st.nasa_station = plan.station
+    st.nasa_session = plan.session
+    st.nasa_message = rng.choice(NASA_MESSAGES)
+    st.nasa_tick = 0
+
+
+def nasa_connect(
+    st: State,
+    pal: Palette,
+    reader=None,
+    rng=None,
+) -> NasaLinkPlan:
+    """Show a short access-granted transition and return the pass identity."""
+    pal.backdrop = NASA_BG
+    plan = make_nasa_plan(rng)
+    sys.stdout.write("\x1b]0;NASA // LEO UPLINK\x07")
+    sys.stdout.flush()
+    first = True
+    for tick in range(12):
+        cols, rows = term_size()
+        present(nasa_grant_frame(cols, rows, pal, plan, tick), pal, first=first)
+        first = False
+        _moss_wait(reader, 0.06)
+    return plan
+
+
+def nasa_start(st: State, pal: Palette, reader=None, rng=None) -> bool:
+    """Open the NASA access gate; the access code is ``nasa``."""
+    if reader is None:
+        return False
+    st.buffer = ""
+    st.cursor = 0
+    st.error = ""
+    st.notice = ""
+    st.help_open = False
+    st.shimmer = 0.0
+    st.moss = False
+    st.nasa = False
+    st.nasa_login = True
+    st.nasa_pw = ""
+    st.nasa_pw_error = ""
+    st.nasa_tick = 0
+    reset_navigation(st)
+    previous_backdrop = pal.backdrop
+    pal.backdrop = NASA_BG
+    sys.stdout.write("\x1b]0;NASA // ACCESS PORTAL\x07")
+    sys.stdout.flush()
+    first = True
+    while True:
+        cols, rows = term_size()
+        present(nasa_gate_frame(st, pal, cols, rows, st.nasa_tick), pal, first=first)
+        first = False
+        key = reader.poll(0.18)
+        if key is None:
+            st.nasa_tick += 1
+            continue
+        if key == "ctrl+c":
+            raise SystemExit
+        if key == "esc":
+            st.nasa_login = False
+            st.nasa_pw = ""
+            st.nasa_pw_error = ""
+            st.nasa_tick = 0
+            pal.backdrop = previous_backdrop
+            sys.stdout.write("\x1b]0;NEBULA CALC\x07")
+            sys.stdout.flush()
+            return False
+        if key == "enter":
+            if st.nasa_pw.strip().lower() == NASA_CODE:
+                break
+            st.nasa_pw_error = "ACCESS DENIED · CODE NOT RECOGNIZED"
+            st.nasa_pw = ""
+            st.nasa_tick += 1
+            continue
+        if key == "backspace":
+            st.nasa_pw = st.nasa_pw[:-1]
+            st.nasa_pw_error = ""
+            st.nasa_tick += 1
+            continue
+        if len(key) == 1 and key.isprintable() and not key.startswith("ctrl"):
+            if len(st.nasa_pw) < 24:
+                st.nasa_pw += key
+                st.nasa_pw_error = ""
+        st.nasa_tick += 1
+
+    st.nasa_login = False
+    plan = nasa_connect(st, pal, reader, rng)
+    activate_nasa(st, plan, rng)
+    sys.stdout.write("\x1b]0;NASA // LEO\x07")
+    sys.stdout.flush()
+    return True
 
 
 def curse_line(text: str, pal: Palette, tick: int) -> str:
@@ -4864,7 +5500,7 @@ def run_app(color: bool, persist: bool = True) -> int:
             splash(st, pal)
             last_size = term_size()
             while True:
-                key = reader.poll(0.20 if st.moss else (0.15 if st.cursed else 0.30))
+                key = reader.poll(0.20 if (st.moss or st.nasa) else (0.15 if st.cursed else 0.30))
                 if st.moss:
                     if key == "ctrl+c":
                         raise SystemExit
@@ -4882,11 +5518,24 @@ def run_app(color: bool, persist: bool = True) -> int:
                     last_size = term_size()
                     draw(st, pal)
                     continue
+                if st.nasa:
+                    if key == "ctrl+c":
+                        raise SystemExit
+                    last_size = term_size()
+                    draw(st, pal)
+                    continue
                 if key is None:
                     size = term_size()
                     if st.cursed or size != last_size:
                         last_size = size
                         draw(st, pal)
+                    continue
+                if key == "enter" and is_nasa_trigger(st.buffer):
+                    st.buffer = ""
+                    st.cursor = 0
+                    nasa_start(st, pal, reader)
+                    last_size = term_size()
+                    draw(st, pal)
                     continue
                 if key == "enter" and is_moss_trigger(st.buffer):
                     st.buffer = ""

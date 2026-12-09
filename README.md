@@ -241,6 +241,15 @@ Commands inside the terminal:
 - A wrong password prints `ACCESS DENIED / IP ADDRESS LOGGED / ADDED TO ANOMALY BLACKLIST` in red, holds for about three seconds, kicks you back to the calculator and locks the 550W link for the rest of the process (memory only — a restart clears it).
 - ⚠️ **Security note**: once escalated, the terminal really executes your input with the local PowerShell — it is a local shell. Run it only on your own machine and never hand it to someone you do not trust.
 
+### NASA · orbital access portal
+
+Type `nasa` (any case) and press `Enter`:
+
+- a NASA access portal opens over a twinkling star field, with the block wordmark, a mission-operator card and a masked access-code field; the access code is `nasa`;
+- a wrong code shows `ACCESS DENIED · CODE NOT RECOGNIZED` and keeps the portal open; `Esc` returns to the calculator and `^C` exits;
+- a short grant transition leads into a near-visual `LEO MISSION CONTROL`: an animated orbit viewport (Earth, orbit ring, moving spacecraft, stars) plus live altitude, velocity, signal, pass-progress, inclination and solar-current gauges, an S-band signal waterfall, ground-station / AOS–LOS data and one status line;
+- the state is memory-only: `^C` and a restart bring back the normal calculator.
+
 ## Implementation notes
 
 - **Safe evaluation**: no `eval`. An `ast` whitelist allows numbers, constants, function calls and basic operators only.
@@ -256,10 +265,11 @@ Commands inside the terminal:
 - **Live results**: a preview is computed as you type; incomplete expressions show `…` and only complain on `Enter`.
 - **Cross-session memory**: history, memory, angle, `ans`, plot function and zoom range are written atomically to a JSON session file; a corrupt or missing file falls back silently.
 - **Clipboard**: `Ctrl+V` pastes (newlines and control characters are stripped), `F5` copies the current result; Win32 API on Windows, `pbpaste` / `wl-paste` / `xclip` / `xsel` elsewhere.
-- **ASCII art scaling**: the goat, the eye and the 550W banner are downsampled to the terminal; at the default 110×34 window the 550W banner is shown at full width.
+- **ASCII art scaling**: the goat, the eye, the 550W banner and the NASA wordmark are downsampled to the terminal; at the default 110×34 window the 550W banner is shown at full width.
 - **The cross is a renderer, not a sprite**: two prisms are sampled into a point cloud, rotated, projected with perspective and resolved through a z-buffer; brightness comes from a headlight plus a key light and a specular term, the silhouette is chamfered for a metal rim, and the halo is a cheap bloom pass.
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
-- **Test coverage**: 78 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes.
+- **NASA is memory-only too**: the access gate, access code, LEO pass, orbit viewport and telemetry never enter the session file; the password flow, grant animation, visual dashboard and English rendering are covered by tests.
+- **Test coverage**: 88 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes.
 
 ## Files
 
@@ -280,6 +290,21 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.9
+
+- The NASA easter egg now opens an access portal instead of logging in automatically; the masked access code is `nasa`, wrong codes are rejected in place, `Esc` returns and `^C` exits.
+- Replaced the MOSS-like staged handshake with a star-field portal, a NASA block wordmark and a short `ACCESS GRANTED` transition.
+- Rebuilt the console as a near-visual LEO dashboard: animated Earth/orbit viewport, moving spacecraft, altitude/velocity/signal/pass/inclination/solar gauges, an S-band waterfall and live ground-station AOS/LOS data.
+- NASA gate and console state remain memory-only and never enter the session file.
+- Two new tests (88 in total).
+
+### 1.8
+
+- New easter egg: type `nasa` for a fake near-Earth-orbit satellite login — TDRS acquisition, ground-station authentication, telemetry sync and LEO-window verification.
+- After login, the calculator becomes a `NASA · LEO FLIGHT CONSOLE` with a NASA block banner, spacecraft/ground-station identity, live orbit/ground/signal telemetry and one CAPCOM transmission.
+- The NASA state is memory-only and is never written to the session file; restarting restores the calculator.
+- Eight new tests (86 in total).
 
 ### 1.7
 
