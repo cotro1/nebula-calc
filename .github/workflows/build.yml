@@ -93,11 +93,36 @@ jobs:
             "./$f" "1+1"
           done
 
+      - name: build the .deb
+        if: runner.os == 'Linux'
+        run: python build_deb.py
+
+      - name: install the .deb and run it
+        if: runner.os == 'Linux'
+        run: |
+          deb=$(ls dist/*.deb)
+          echo "--- $deb"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          sudo dpkg -i "$deb"
+          nebula-calc --version
+          nebula-calc "2*(3+4)" | grep -qE '=[[:space:]]+14$'
+          nebula-calc --demo > /dev/null
+          nebula-calc-en --version
+          test -f /usr/share/applications/nebula-calc.desktop
+          test -f /usr/share/icons/hicolor/256x256/apps/nebula-calc.png
+          if command -v desktop-file-validate > /dev/null; then
+            desktop-file-validate /usr/share/applications/nebula-calc.desktop
+          fi
+          sudo dpkg -r nebula-calc
+          test ! -e /usr/bin/nebula-calc
+
       - uses: actions/upload-artifact@v4
         with:
           name: binaries-${{ runner.os }}
           path: |
             dist/NEBULA_CALC*
+            dist/*.deb
           if-no-files-found: error
 
   publish:

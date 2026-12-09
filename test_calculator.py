@@ -10,10 +10,13 @@ import os
 import queue
 import random
 import re
+import shutil
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
+import build_deb
 import calculator as c
 
 
@@ -1693,6 +1696,57 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(c.text_width("abc"), 3)
         padded = c.seg_row([("中文", "")], 8, "center")
         self.assertEqual(c.text_width(padded), 8)
+
+
+class DebPackagingTests(unittest.TestCase):
+    """The .deb writer is pure Python, so it is checked on both platforms."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(self.tmp, ignore_errors=True))
+
+    def _fake_binaries(self, suffix="-linux-x86_64"):
+        for base in ("NEBULA_CALC", "NEBULA_CALC_EN"):
+            (self.tmp / (base + suffix)).write_bytes(b"\x7fELF" + b"\x00" * 512)
+
+    def test_deb_members_and_control(self):
+        self._fake_binaries()
+        deb = build_deb.build("1.12", self.tmp, "amd64", 1765330000)
+        info = build_deb.inspect(deb)
+        self.assertEqual(info["members"], ["debian-binary", "control.tar.gz", "data.tar.gz"])
+        self.assertIn("./usr/bin/nebula-calc", info["files"])
+        control = info["control"]
+        self.assertIn("Package: nebula-calc", control)
+        self.assertIn("Version: 1.12", control)
+        self.assertIn("Architecture: amd64", control)
+        self.assertIn("Depends: libc6", control)
+
+    def test_deb_install_locations(self):
+        self._fake_binaries()
+        deb = build_deb.build("1.12", self.tmp, "amd64", 1765330000)
+        files = build_deb.inspect(deb)["files"]
+        for path in (
+            "./usr/bin/nebula-calc",
+            "./usr/bin/nebula-calc-en",
+            "./usr/share/applications/nebula-calc.desktop",
+            "./usr/share/doc/nebula-calc/copyright",
+        ):
+            self.assertIn(path, files)
+        # Nothing may escape the package root.
+        for path in files:
+            self.assertTrue(path.startswith("./"), path)
+            self.assertNotIn("..", path)
+
+    def test_missing_binaries_are_reported(self):
+        with self.assertRaises(SystemExit):
+            build_deb.build("1.12", self.tmp, "amd64", 1765330000)
+
+    def test_installed_size_is_in_kib(self):
+        self._fake_binaries()
+        deb = build_deb.build("1.12", self.tmp, "amd64", 1765330000)
+        control = build_deb.inspect(deb)["control"]
+        size_line = [line for line in control.splitlines() if line.startswith("Installed-Size:")][0]
+        self.assertGreater(int(size_line.split(":")[1]), 0)
 
 
 if __name__ == "__main__":

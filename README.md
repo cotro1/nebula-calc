@@ -87,7 +87,7 @@ Every user-visible string is written once, in Chinese, at its call site and pass
 
 ## Prebuilt binaries (Windows / Linux)
 
-Every [release](https://github.com/cotro1/nebula-calc/releases) carries four single-file binaries:
+Every [release](https://github.com/cotro1/nebula-calc/releases) carries four single-file binaries plus a Debian package:
 
 | File | Platform | Default UI |
 | --- | --- | --- |
@@ -95,6 +95,7 @@ Every [release](https://github.com/cotro1/nebula-calc/releases) carries four sin
 | `NEBULA_CALC_EN.exe` | Windows x64 | English |
 | `NEBULA_CALC-linux-x86_64` | Linux x86_64 | Chinese |
 | `NEBULA_CALC_EN-linux-x86_64` | Linux x86_64 | English |
+| `nebula-calc_1.12_amd64.deb` | Debian / Ubuntu x86_64 | both |
 
 Same program, different default language — `--lang zh` / `--lang en` still overrides any of them, and no Python installation is needed. The Windows binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*. The Linux binaries need the executable bit set after download:
 
@@ -103,11 +104,25 @@ chmod +x NEBULA_CALC-linux-x86_64
 ./NEBULA_CALC-linux-x86_64
 ```
 
+### Debian / Ubuntu: install the package
+
+```bash
+sudo dpkg -i nebula-calc_1.12_amd64.deb
+nebula-calc          # Chinese UI
+nebula-calc-en       # English UI
+sudo dpkg -r nebula-calc   # uninstall
+```
+
+It installs `/usr/bin/nebula-calc` and `/usr/bin/nebula-calc-en`, a desktop entry (search *NEBULA CALC* in the application menu — it opens a terminal) and a 256×256 icon. The only dependency is `libc6 (>= 2.17)`; Python is not required.
+
+The binaries inside are frozen by PyInstaller on the CI ubuntu runner, and the `.deb` itself is assembled by `build_deb.py` in plain Python (ar + tar, no `dpkg-deb` needed), so the build host needs no Debian packaging tools. CI checks the structure with `dpkg-deb --info` / `--contents`, then really installs it, runs `--version` and `--demo`, and removes it again.
+
 To rebuild from source (PyInstaller cannot cross-compile — run this on the OS you want to target, which is what the release workflow does per platform):
 
 ```bash
 python -m pip install pyinstaller
-python build_exe.py
+python build_exe.py      # dist/NEBULA_CALC* — the -linux-<arch> pair on Linux
+python build_deb.py      # Linux only: dist/nebula-calc_<version>_<arch>.deb
 ```
 
 That writes `dist/NEBULA_CALC.exe` / `dist/NEBULA_CALC_EN.exe` on Windows, or `dist/NEBULA_CALC-linux-x86_64` / `dist/NEBULA_CALC_EN-linux-x86_64` on Linux. The English build is only an entry stub that sets `NEBULA_LANG=en` before calling `main()`, so `calculator.py` stays a single source of truth.
@@ -327,7 +342,7 @@ Type `stock` (also `a股` / `股市`, any case) and press `Enter`:
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
 - **NASA is memory-only too**: the access gate, access code, LEO pass, orbit viewport and telemetry never enter the session file; the password flow, grant animation, visual dashboard and English rendering are covered by tests.
 - **The A-share terminal is a pure renderer**: the same state and tick always produce the same frame, quotes are simulated in memory, and nothing touches the network or the session file.
-- **Test coverage**: 120 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages and many terminal sizes — run on both Linux and Windows in CI.
+- **Test coverage**: 124 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages, many terminal sizes and the .deb writer — run on both Linux and Windows in CI.
 
 ## Files
 
@@ -336,6 +351,7 @@ cui-calculator/
 ├─ calculator.py        # everything, UI included (zh + en)
 ├─ test_calculator.py   # unittest suite, standard library only
 ├─ build_exe.py         # builds both release binaries for the host OS
+├─ build_deb.py         # packs the Linux binaries into a Debian .deb
 ├─ install.sh           # Linux per-user installer / uninstaller
 ├─ run-calculator.bat   # Windows launcher, Chinese UI
 ├─ run-calculator-en.bat# Windows launcher, English UI
@@ -359,7 +375,8 @@ cui-calculator/
 - Status now states `API KEY · not set` plus how to fix it, and the endpoint line shows the base you configured instead of the derived `/chat/completions` URL.
 - Works with any OpenAI-compatible endpoint (DeepSeek, Moonshot, Zhipu, OpenAI, local Ollama); defaults to `https://api.deepseek.com/v1` + `deepseek-chat`. `NEBULA_AI_KEY`, `NEBULA_AI_BASE` and `NEBULA_AI_MODEL` override the config file.
 - The key is stored in `~/.nebula-calc/ai.json` (mode `600` on POSIX), only ever printed masked, and never written to the session file or the message history.
-- Both language builds stay in sync; 23 new tests (120 in total) cover config precedence, masking, request shape, HTTP/transport failures, row-by-row reveal, the busy animation, frame-width fitting and the unconfigured-status hint.
+- `build_deb.py` packs the Linux binaries into `nebula-calc_1.12_amd64.deb`: one install gives you both `nebula-calc` / `nebula-calc-en`, a desktop entry and an icon, with `libc6` as the only dependency. CI installs the package, runs `--version` / `--demo` and removes it again.
+- Both language builds stay in sync; 27 new tests (124 in total) cover config precedence, masking, request shape, HTTP/transport failures, row-by-row reveal, the busy animation, frame-width fitting, the unconfigured-status hint, plus the .deb member order, control fields, md5sums and install paths.
 
 ### 1.11
 

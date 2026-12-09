@@ -270,7 +270,7 @@ python -m unittest -v
 - **550W 会话彩蛋**：MOSS 终端状态只保存在内存里，`save_session()` 完全忽略它；连接动画、终端布局和单条随机台词都有独立测试，避免误写入历史会话。
 - **NASA 会话彩蛋**：访问门户、访问码、近地轨道状态、卫星、地面站、轨道视窗与遥测都不会写入会话文件；密码流程、授权过渡、可视化控制台和英文渲染都有独立测试。
 - **股市会话彩蛋**：`stock` 终端整体是纯函数渲染，同样的状态与 tick 永远产出同一帧；行情全部为内存中的模拟数据，不联网、不落盘，退出即恢复计算器。
-- **测试覆盖**：`test_calculator.py` 的 120 项测试覆盖解析、求值、格式化、单位换算、分数与科学计数法、交互、绘图、持久化、彩蛋、AI 通道配置、中英两种语言与多种终端尺寸的渲染；CI 在 Linux 和 Windows 上各跑一遍。
+- **测试覆盖**：`test_calculator.py` 的 124 项测试覆盖解析、求值、格式化、单位换算、分数与科学计数法、交互、绘图、持久化、彩蛋、AI 通道配置、中英两种语言、多种终端尺寸的渲染，以及 .deb 包的组装；CI 在 Linux 和 Windows 上各跑一遍。
 
 ## 文件
 
@@ -279,6 +279,7 @@ cui-calculator/
 ├─ calculator.py       # 全部逻辑（含 UI，中英双语）
 ├─ test_calculator.py  # 标准库 unittest 测试
 ├─ build_exe.py        # 按当前系统构建中文/英文两个单文件程序
+├─ build_deb.py        # 把 Linux 二进制打成 Debian 包 .deb
 ├─ install.sh          # Linux 用户级安装/卸载脚本
 ├─ run-calculator.bat  # Windows 启动器（调窗口、开 UTF-8）
 ├─ run-calculator-en.bat # Windows 启动器，英文界面
@@ -290,7 +291,7 @@ cui-calculator/
 
 ## 可执行文件（Windows / Linux）
 
-每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带四个单文件程序：
+每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带四个单文件程序，外加一个 Debian 安装包：
 
 | 文件 | 平台 | 默认界面 |
 | --- | --- | --- |
@@ -298,19 +299,34 @@ cui-calculator/
 | `NEBULA_CALC_EN.exe` | Windows x64 | 英文 |
 | `NEBULA_CALC-linux-x86_64` | Linux x86_64 | 中文 |
 | `NEBULA_CALC_EN-linux-x86_64` | Linux x86_64 | 英文 |
+| `nebula-calc_1.12_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
 
-同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对四个都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。Linux 二进制下载后要先加执行权限：
+同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对四个二进制都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。Linux 二进制下载后要先加执行权限：
 
 ```bash
 chmod +x NEBULA_CALC-linux-x86_64
 ./NEBULA_CALC-linux-x86_64
 ```
 
+### Debian / Ubuntu：装 deb 包
+
+```bash
+sudo dpkg -i nebula-calc_1.12_amd64.deb
+nebula-calc          # 中文界面
+nebula-calc-en       # 英文界面
+sudo dpkg -r nebula-calc   # 卸载
+```
+
+装完会得到 `/usr/bin/nebula-calc` 和 `/usr/bin/nebula-calc-en` 两个命令、一个桌面入口（应用菜单里搜 NEBULA CALC，双击开终端跑）和 256×256 图标。依赖只有 `libc6 (>= 2.17)`，不用装 Python。
+
+包里的二进制是在 CI 的 ubuntu runner 上用 PyInstaller 冻结的，`.deb` 本身由 `build_deb.py` 用纯 Python 手工组装（ar + tar，不依赖 `dpkg-deb`），所以构建机不需要任何 Debian 打包工具；CI 里会 `dpkg-deb --info` / `--contents` 检查结构，再 `dpkg -i` 真装一遍、跑 `nebula-calc --version` 和 `--demo`、最后 `dpkg -r` 卸掉。
+
 从源码重新构建（PyInstaller 不能交叉编译，在哪个系统跑就产出哪个系统的二进制）：
 
 ```bash
 python -m pip install pyinstaller
-python build_exe.py
+python build_exe.py      # dist/NEBULA_CALC*，Linux 上打的是 -linux-x86_64
+python build_deb.py      # 只在 Linux 上可用，产出 dist/nebula-calc_<版本>_<架构>.deb
 ```
 
 产物是 `dist/NEBULA_CALC.exe` / `dist/NEBULA_CALC_EN.exe`（Windows）或 `dist/NEBULA_CALC-linux-x86_64` / `dist/NEBULA_CALC_EN-linux-x86_64`（Linux）。英文版只是一个入口 stub，在调用 `main()` 前设置 `NEBULA_LANG=en`，所以 `calculator.py` 仍然是唯一的代码来源。
@@ -397,10 +413,11 @@ MOSS > 复利口径下 100000×(1+0.15)³ ≈ 152087.5，三年收益约 52087.5
 - 550W 普通模式（未提权）新增 AI 对话通道：配置 API key 后，直接打字就是在和 MOSS 说话，回答按行逐行浮现，请求在后台线程里跑，界面不冻结；没配 key 时只提示如何配置，不再弹「权限不足」。
 - 新增 `ai` 命令族：`ai` 查状态、`ai key` 存 key（掩码输入，支持 `^V` 粘贴）、`ai base` / `ai model` 换端点与模型、`ai test` 探针、`ai reset` 清空。
 - 没配 key 时输入普通文字不再弹 `[DENY] 权限不足`，只提示怎么配置；`ai` 状态里也会显示 `API KEY · 未设置` 和配置方法。
+- 新增 `build_deb.py`：把 Linux 二进制打成 Debian 包（`nebula-calc_1.12_amd64.deb`），一次装好中英两个命令、桌面入口和图标，依赖只有 `libc6`；CI 会真装一遍、跑 `--version` / `--demo` 再卸掉。
 - `ai` 状态在未配置时明确写出「API KEY · 未设置」和配置方式；端点行显示的是你填的 base，不再显示拼好的 `/chat/completions`。
 - 任何 OpenAI 兼容服务都能接（DeepSeek / Kimi / 智谱 / OpenAI / 本地 Ollama），默认 `https://api.deepseek.com/v1` + `deepseek-chat`；环境变量 `NEBULA_AI_KEY`、`NEBULA_AI_BASE`、`NEBULA_AI_MODEL` 优先于配置文件。
 - key 存在 `~/.nebula-calc/ai.json`（POSIX 权限 `600`），只在终端显示掩码，不写入会话文件、不进对话历史。
-- 中文/英文双版本同步；新增 23 项测试（共 120 项），覆盖配置优先级、掩码、请求格式、HTTP/传输错误、逐行揭示、busy 动画、帧宽自适应与未配置状态的提示。
+- 中文/英文双版本同步；新增 27 项测试（共 124 项），覆盖配置优先级、掩码、请求格式、HTTP/传输错误、逐行揭示、busy 动画、帧宽自适应、未配置状态的提示，以及 .deb 的成员顺序、control 字段、md5sums 与安装路径。
 
 ### 1.11
 
