@@ -182,7 +182,6 @@ EN_TEXT = {
     "[SYS] sudo —— 请求超级管理员权限": "[SYS] sudo -- request superuser privileges",
     "[SYS] clear —— 清屏": "[SYS] clear -- clear screen",
     "[SYS] <命令> —— 提权后执行任意 {shell} 命令": "[SYS] <command> -- run any {shell} command once escalated",
-    "[DENY] 权限不足 · 请输入 sudo 并校验密码": "[DENY] insufficient privileges · type sudo and pass verification",
     # --- easter egg: 550W AI channel ---
     "未配置 API key · 输入 ai key <你的 key> 启用 MOSS": "no API key · type ai key <your key> to wake MOSS",
     "量子信道中断：{err}": "quantum channel lost: {err}",
@@ -207,7 +206,9 @@ EN_TEXT = {
     "[SYS] 用法：ai base <url>": "[SYS] usage: ai base <url>",
     "[SYS] 用法：ai model <名称>": "[SYS] usage: ai model <name>",
     "[SYS] 注意：环境变量 {env} 优先于配置文件": "[SYS] note: {env} overrides the config file",
-    "[SYS] AI 通道未配置 · 输入 ai key <你的 key> 可启用 MOSS": "[SYS] AI channel unconfigured · type ai key <your key> to enable MOSS",
+    "[SYS] 未配置 AI 通道 · 输入 ai key 回车，然后 ^V 粘贴 key": "[SYS] no AI channel yet · type ai key, then ^V to paste the key",
+    "[SYS] API KEY · 未设置": "[SYS] API KEY · not set",
+    "[SYS] 配置方式 · 输入 ai key 回车后 ^V 粘贴": "[SYS] to configure · type ai key, then ^V to paste",
     "[SYS] MOSS 正在推演": "[SYS] MOSS is reasoning",
     "Enter API key: ": "Enter API key: ",
     "环境变量": "environment",
@@ -4495,9 +4496,8 @@ def _handle_moss_key(key: str, st: State) -> None:
             elif load_ai_config().api_key:
                 moss_ai_ask(st, raw)
             else:
-                st.moss_lines.append(t("[DENY] 权限不足 · 请输入 sudo 并校验密码"))
                 st.moss_lines.append(
-                    t("[SYS] AI 通道未配置 · 输入 ai key <你的 key> 可启用 MOSS")
+                    t("[SYS] 未配置 AI 通道 · 输入 ai key 回车，然后 ^V 粘贴 key")
                 )
                 del st.moss_lines[:-200]
         return
@@ -4838,12 +4838,15 @@ def moss_ai_command(raw: str, st: State) -> bool:
         cfg = load_ai_config()
         head = "[SYS] AI 通道 · ACTIVE" if cfg.api_key else "[SYS] AI 通道 · INACTIVE"
         _ai_lines(st, t(head))
-        _ai_lines(st, tf("[SYS] 端点 · {url}", url=ai_endpoint(cfg.base)))
+        _ai_lines(st, tf("[SYS] 端点 · {url}", url=cfg.base))
         _ai_lines(st, tf("[SYS] 模型 · {model}", model=cfg.model))
         if cfg.api_key:
             _ai_lines(st, tf("[SYS] API KEY · {mask}", mask=mask_key(cfg.api_key)))
             source = t("环境变量") if cfg.source == "env" else t("配置文件")
             _ai_lines(st, tf("[SYS] 凭据来源 · {src}", src=source))
+        else:
+            _ai_lines(st, t("[SYS] API KEY · 未设置"))
+            _ai_lines(st, t("[SYS] 配置方式 · 输入 ai key 回车后 ^V 粘贴"))
         _ai_lines(st, tf("[SYS] 配置文件 · {path}", path=ai_config_path()))
         return True
 
@@ -4872,7 +4875,7 @@ def moss_ai_command(raw: str, st: State) -> bool:
         if not save_ai_config(cfg):
             _ai_lines(st, t("[DENY] 配置文件写入失败"))
             return True
-        _ai_lines(st, tf("[SYS] 端点 · {url}", url=ai_endpoint(cfg.base)))
+        _ai_lines(st, tf("[SYS] 端点 · {url}", url=cfg.base))
         return True
 
     if sub == "model":

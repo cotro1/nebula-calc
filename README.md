@@ -244,7 +244,7 @@ Type `550w` (any case) and press `Enter`:
 - a fake uplink plays in four acts — access warning (flashing red), boot sequence (typewriter), handshake progress (with the occasional stall), authorisation (flashing green);
 - the title is replaced by a `550W` ASCII banner, the expression box becomes `TERMINAL · MOSS 550W`, and the history panel disappears;
 - the terminal emits MOSS quotes at random, e.g. “Hope is the one thing as precious as diamond.”;
-- without escalation you can simply type at MOSS: once an API key is configured (`ai key ...`), free text goes to any OpenAI-compatible endpoint and the answer appears line by line; with no key you still get the original "insufficient privileges" gag;
+- without escalation you can simply type at MOSS: once an API key is configured (`ai key ...`), free text goes to any OpenAI-compatible endpoint and the answer appears line by line; with no key it only tells you how to configure one — no more "insufficient privileges";
 - the state never touches the session file: `^C` and a restart bring back the normal calculator.
 
 Commands inside the terminal:
@@ -276,12 +276,13 @@ MOSS > Compounded: 100000 × (1 + 0.15)³ ≈ 152087.5, so about 52087.5 in inte
 ```
 
 - Requests run on a background thread, so the UI never freezes; answers are revealed row by row and `^C` always works.
+- Configure it inside the terminal: type `ai key sk-xxx` and press Enter, or type `ai key` alone, press Enter and paste the key with `^V`. `ai` prints the current state.
 - Any OpenAI-compatible service works — DeepSeek, Moonshot, Zhipu, Qwen, OpenAI, or a local Ollama / vLLM. Change `ai base` and `ai model`.
 - **Precedence**: `NEBULA_AI_KEY` / `NEBULA_AI_BASE` / `NEBULA_AI_MODEL` > config file > built-in defaults.
 - The key lives in `~/.nebula-calc/ai.json` (mode `600` on POSIX). It is **never** written to the session file and never enters git; set `NEBULA_AI_CONFIG` to relocate it.
 - The terminal only ever prints a mask such as `sk-ab****cdef`, and the key is not part of the message history sent to the endpoint.
 - Context keeps the last four turns so long chats stay cheap; `ai reset` clears both the key and the history.
-- Without a key, free text still hits the original easter egg: `[DENY] insufficient privileges · type sudo and pass verification`.
+- Without a key, free text only prints `[SYS] no AI channel yet · type ai key, then ^V to paste the key` — the old `[DENY]` refusal is gone.
 
 - A wrong password prints `ACCESS DENIED / IP ADDRESS LOGGED / ADDED TO ANOMALY BLACKLIST` in red, holds for about three seconds, kicks you back to the calculator and locks the 550W link for the rest of the process (memory only — a restart clears it).
 - ⚠️ **Security note**: once escalated, the terminal really executes your input with the local PowerShell — it is a local shell. Run it only on your own machine and never hand it to someone you do not trust.
@@ -326,7 +327,7 @@ Type `stock` (also `a股` / `股市`, any case) and press `Enter`:
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
 - **NASA is memory-only too**: the access gate, access code, LEO pass, orbit viewport and telemetry never enter the session file; the password flow, grant animation, visual dashboard and English rendering are covered by tests.
 - **The A-share terminal is a pure renderer**: the same state and tick always produce the same frame, quotes are simulated in memory, and nothing touches the network or the session file.
-- **Test coverage**: 119 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages and many terminal sizes — run on both Linux and Windows in CI.
+- **Test coverage**: 120 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages and many terminal sizes — run on both Linux and Windows in CI.
 
 ## Files
 
@@ -352,11 +353,13 @@ cui-calculator/
 
 ### 1.12
 
-- The 550W terminal in ordinary (unescalated) mode now doubles as an AI channel: with an API key configured, plain text is a question for MOSS, answers appear line by line, requests run on a background thread and the UI stays responsive. Without a key the original "insufficient privileges" reaction is unchanged.
+- The 550W terminal in ordinary (unescalated) mode now doubles as an AI channel: with an API key configured, plain text is a question for MOSS, answers appear line by line, requests run on a background thread and the UI stays responsive. Without a key it just hints how to configure one — the "insufficient privileges" refusal is gone.
 - New `ai` command family: `ai` reports status, `ai key` stores a key (masked prompt, accepts `^V`), `ai base` / `ai model` switch endpoint and model, `ai test` probes the channel, `ai reset` wipes it.
+- Free text without a key no longer answers `[DENY] insufficient privileges`; it simply says how to configure the channel, and `ai` repeats the hint next to `API KEY · not set`.
+- Status now states `API KEY · not set` plus how to fix it, and the endpoint line shows the base you configured instead of the derived `/chat/completions` URL.
 - Works with any OpenAI-compatible endpoint (DeepSeek, Moonshot, Zhipu, OpenAI, local Ollama); defaults to `https://api.deepseek.com/v1` + `deepseek-chat`. `NEBULA_AI_KEY`, `NEBULA_AI_BASE` and `NEBULA_AI_MODEL` override the config file.
 - The key is stored in `~/.nebula-calc/ai.json` (mode `600` on POSIX), only ever printed masked, and never written to the session file or the message history.
-- Both language builds stay in sync; 22 new tests (119 in total) cover config precedence, masking, request shape, HTTP/transport failures, row-by-row reveal, the busy animation and frame-width fitting.
+- Both language builds stay in sync; 23 new tests (120 in total) cover config precedence, masking, request shape, HTTP/transport failures, row-by-row reveal, the busy animation, frame-width fitting and the unconfigured-status hint.
 
 ### 1.11
 

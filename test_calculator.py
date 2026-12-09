@@ -851,12 +851,13 @@ class MossAITests(unittest.TestCase):
         c.moss_ai_command("ai reset", st)
         self.assertEqual(c.load_ai_config().api_key, "")
 
-    def test_ordinary_mode_denies_without_a_key(self):
+    def test_ordinary_mode_prompts_for_a_key_without_denying(self):
         st = c.State(moss=True)
         st.moss_cmd = "ls -la"
         c._handle_moss_key("enter", st)
         joined = "\n".join(st.moss_lines)
-        self.assertIn("权限不足", joined)
+        self.assertNotIn("权限不足", joined)
+        self.assertNotIn("[DENY]", joined)
         self.assertIn("ai key", joined)
 
     def test_ordinary_mode_routes_free_text_to_moss(self):
@@ -933,6 +934,17 @@ class MossAITests(unittest.TestCase):
                     if not st.moss_ai_busy and not st.moss_ai_stream:
                         break
         self.assertLessEqual(len(st.moss_ai_hist), c.AI_HISTORY_LIMIT)
+
+    def test_status_says_the_key_is_missing(self):
+        st = c.State(moss=True)
+        c.moss_ai_command("ai", st)
+        joined = "\n".join(st.moss_lines)
+        self.assertIn("未设置", joined)
+        self.assertIn("ai key", joined)
+        # The endpoint line shows the base the operator configured, not the
+        # fully derived /chat/completions URL.
+        self.assertIn(c.AI_DEFAULT_BASE, joined)
+        self.assertNotIn("/chat/completions", joined)
 
 
 class NasaTests(unittest.TestCase):
