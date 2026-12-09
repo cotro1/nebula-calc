@@ -174,6 +174,26 @@ Commands:
 :quit            quit
 ```
 
+## Conversions
+
+Three commands cover what a calculator usually makes you do by hand:
+
+```text
+:unit 10 km mi      → 10 km = 6.21371192237 mi
+:unit 100 c f       → 100 c = 212 f
+:unit 10 公里 英里   → 10 公里 = 6.21371192237 英里
+:frac 0.75          → 0.75 = 3/4
+:frac 22/7          → 3.14285714286 = 22/7 = 3 1/7
+:sci 123456         → 123,456 = 1.23456 × 10^5
+:sci 0.00042        → 0.00042 = 4.2 × 10^-4
+```
+
+- **`:unit`** takes a value, a source unit and a target unit. `:unit 10km mi`, `:unit 10 km to mi` and `:unit 10 km -> mi` all work, and the value can be any expression (`:unit 2*5 km mi`). Chinese unit names are first-class: 公里, 英里, 摄氏度, 亩, 大卡, 马力 …
+- **Families**: length, mass, time, area, volume, speed, data, angle, pressure, energy, power, temperature. Temperature is offset-based (C/F/K) while everything else is a multiple of a base unit, so mixing families is rejected with a clear message rather than a nonsense number.
+- **`:frac`** gives the best rational approximation with a denominator up to 10⁶, plus a mixed number when it is readable. It prints `≈` when the value genuinely is irrational — `π` never pretends to be `3126535/995207`.
+- **`:sci`** normalises to `m × 10^n`. Integers keep every digit (no float round-trip), so `10^30` stays `1 × 10^30` and a 30-digit number keeps all 30 digits.
+- A converted value becomes `ans` and goes into history, so `:unit 10 km mi` then `ans*2` works.
+
 ## Hidden easter eggs
 
 Type `+-*/` and press `Enter`:
@@ -239,7 +259,7 @@ Commands inside the terminal:
 - **ASCII art scaling**: the goat, the eye and the 550W banner are downsampled to the terminal; at the default 110×34 window the 550W banner is shown at full width.
 - **The cross is a renderer, not a sprite**: two prisms are sampled into a point cloud, rotated, projected with perspective and resolved through a z-buffer; brightness comes from a headlight plus a key light and a specular term, the silhouette is chamfered for a metal rim, and the halo is a cheap bloom pass.
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
-- **Test coverage**: 68 tests over parsing, evaluation, formatting, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes.
+- **Test coverage**: 78 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes.
 
 ## Files
 
@@ -260,6 +280,14 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.7
+
+- **Unit conversion**: `:unit 10 km mi` across twelve families — length, mass, time, area, volume, speed, data, angle, pressure, energy, power and temperature. `10km mi`, `10 km to mi` and Chinese unit names (`公里`, `摄氏度`) all work; temperature handles the C/F/K offsets.
+- **Decimal to fraction**: `:frac 0.75` → `3/4`, with a mixed number when readable and an honest `≈` for irrationals.
+- **Scientific notation**: `:sci 1.23e10` → `1.23 × 10^10`; big integers keep every digit instead of round-tripping through a float.
+- Conversions land in `ans` and history, so the result can be reused by the next expression.
+- Ten new tests (78 in total).
 
 ### 1.6
 

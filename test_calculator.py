@@ -762,6 +762,85 @@ class CrossTests(unittest.TestCase):
         self.assertEqual(pal.backdrop, (9, 14, 26))
 
 
+class ConversionTests(unittest.TestCase):
+    def setUp(self):
+        c.set_lang("zh")
+        self.addCleanup(c.set_lang, "zh")
+
+    def test_length_conversions(self):
+        self.assertAlmostEqual(c.convert_units(10, "km", "mi"), 6.2137119223733395, places=9)
+        self.assertAlmostEqual(c.convert_units(1, "mi", "ft"), 5280.0, places=6)
+        self.assertAlmostEqual(c.convert_units(1, "in", "cm"), 2.54, places=9)
+
+    def test_temperature_conversions(self):
+        self.assertEqual(c.convert_units(100, "C", "F"), 212.0)
+        self.assertEqual(c.convert_units(-40, "C", "F"), -40.0)
+        self.assertAlmostEqual(c.convert_units(0, "K", "C"), -273.15, places=9)
+        self.assertAlmostEqual(c.convert_units(98.6, "fahrenheit", "celsius"), 37.0, places=6)
+
+    def test_aliases_and_chinese_units(self):
+        self.assertAlmostEqual(
+            c.convert_units(10, "公里", "英里"), c.convert_units(10, "km", "mi"), places=9
+        )
+        self.assertAlmostEqual(c.convert_units(1, "gb", "mib"), 953.67431640625, places=6)
+
+    def test_unit_errors(self):
+        with self.assertRaises(c.CalcError) as ctx:
+            c.convert_units(1, "km", "kg")
+        self.assertIn("同一类别", str(ctx.exception))
+        with self.assertRaises(c.CalcError) as ctx:
+            c.convert_units(1, "xyz", "m")
+        self.assertIn("未知单位", str(ctx.exception))
+
+    def test_unit_command_stores_result(self):
+        state = c.State()
+        c.run_command(":unit 10 km mi", state)
+        self.assertIn("mi", state.last_result)
+        self.assertAlmostEqual(state.ans, 6.2137119223733395, places=9)
+        self.assertEqual(state.history[-1][0], ":unit 10 km mi")
+        # the converted value must be usable by the next expression
+        state.buffer = "ans*2"
+        c.submit(state)
+        self.assertAlmostEqual(state.ans, 12.427423844746679, places=6)
+
+    def test_unit_command_accepts_inline_unit(self):
+        state = c.State()
+        c.run_command(":unit 10km mi", state)
+        self.assertIn("6.21", state.last_result)
+
+    def test_unit_command_usage_errors(self):
+        state = c.State()
+        for bad in (":unit", ":unit 10 km", ":unit 10 km kg"):
+            with self.assertRaises(c.CalcError):
+                c.run_command(bad, state)
+
+    def test_fractions(self):
+        self.assertEqual(c.fraction_text(0.75), "3/4")
+        self.assertEqual(c.fraction_text(0.1), "1/10")
+        self.assertEqual(c.fraction_text(2 / 3), "2/3")
+        self.assertIn("1 1/2", c.fraction_text(1.5))
+        self.assertIn("-1 1/2", c.fraction_text(-1.5))
+        # irrational numbers must not pretend to be exact
+        self.assertTrue(c.fraction_text(math.pi).startswith("≈"))
+
+    def test_scientific_notation(self):
+        self.assertEqual(c.sci_text(123456), "1.23456 × 10^5")
+        self.assertEqual(c.sci_text(0.00042), "4.2 × 10^-4")
+        self.assertEqual(c.sci_text(-1.5e10), "-1.5 × 10^10")
+        self.assertEqual(c.sci_text(0), "0")
+        # big integers keep every digit instead of going through a float
+        self.assertEqual(c.sci_text(10 ** 30), "1 × 10^30")
+        self.assertEqual(c.sci_text(123456789012345678901234567890), "1.2345678901234567890123456789 × 10^29")
+
+    def test_commands_are_bilingual(self):
+        c.set_lang("en")
+        state = c.State()
+        for bad in (":unit 1 km kg", ":unit 1 xyz m", ":frac", ":sci"):
+            with self.assertRaises(c.CalcError) as ctx:
+                c.run_command(bad, state)
+            self.assertNotRegex(str(ctx.exception), r"[\u4e00-\u9fff]")
+
+
 class LanguageTests(unittest.TestCase):
     HAN = re.compile(r"[\u4e00-\u9fff]")
 

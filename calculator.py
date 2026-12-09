@@ -21,9 +21,11 @@ import time
 import unicodedata
 import warnings
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.6"
+VERSION = "1.7"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -114,6 +116,11 @@ EN_TEXT = {
     "范围过大": "range too large",
     "范围需要 最小值 < 最大值": "range needs MIN < MAX",
     "未知命令 :{name}": "unknown command :{name}",
+    "用法：:unit 数值 原单位 目标单位，例如 :unit 10 km mi": "usage: :unit VALUE FROM TO, e.g. :unit 10 km mi",
+    "用法：:frac 数值，例如 :frac 0.75": "usage: :frac VALUE, e.g. :frac 0.75",
+    "用法：:sci 数值，例如 :sci 1.23e10": "usage: :sci VALUE, e.g. :sci 1.23e10",
+    "未知单位: {name}": "unknown unit: {name}",
+    "单位不属于同一类别: {a} → {b}": "units not in the same family: {a} → {b}",
     "错误: {message}": "error: {message}",
     "未知选项: {arg}": "unknown option: {arg}",
     "不支持的语言: {arg}": "unsupported language: {arg}",
@@ -1176,6 +1183,231 @@ def fmt_plain(value) -> str:
     return f"{value:.12g}"
 
 
+# --------------------------------------------------------------------------
+# conversions: units, fractions, scientific notation
+# --------------------------------------------------------------------------
+
+# Each table maps a unit name (and its aliases) to how many base units one of
+# it is worth. Chinese aliases are here on purpose: the UI is bilingual, and
+# :unit 10 公里 英里 is a reasonable thing to type.
+UNIT_TABLES = {
+    "length": {
+        "m": 1.0, "meter": 1.0, "meters": 1.0, "metre": 1.0, "metres": 1.0, "米": 1.0,
+        "km": 1000.0, "kilometer": 1000.0, "kilometers": 1000.0,
+        "kilometre": 1000.0, "kilometres": 1000.0, "公里": 1000.0, "千米": 1000.0,
+        "cm": 0.01, "centimeter": 0.01, "centimeters": 0.01, "厘米": 0.01,
+        "mm": 0.001, "millimeter": 0.001, "millimeters": 0.001, "毫米": 0.001,
+        "um": 1e-6, "µm": 1e-6, "μm": 1e-6, "micrometer": 1e-6, "微米": 1e-6,
+        "nm": 1e-9, "nanometer": 1e-9, "纳米": 1e-9,
+        "mi": 1609.344, "mile": 1609.344, "miles": 1609.344, "英里": 1609.344,
+        "ft": 0.3048, "foot": 0.3048, "feet": 0.3048, "英尺": 0.3048,
+        "in": 0.0254, "inch": 0.0254, "inches": 0.0254, "英寸": 0.0254,
+        "yd": 0.9144, "yard": 0.9144, "yards": 0.9144, "码": 0.9144,
+        "nmi": 1852.0, "海里": 1852.0,
+        "au": 1.495978707e11, "天文单位": 1.495978707e11,
+        "ly": 9.4607304725808e15, "光年": 9.4607304725808e15,
+    },
+    "mass": {
+        "kg": 1.0, "kilogram": 1.0, "kilograms": 1.0, "公斤": 1.0, "千克": 1.0,
+        "g": 0.001, "gram": 0.001, "grams": 0.001, "克": 0.001,
+        "mg": 1e-6, "milligram": 1e-6, "milligrams": 1e-6, "毫克": 1e-6,
+        "t": 1000.0, "ton": 1000.0, "tonne": 1000.0, "tons": 1000.0, "吨": 1000.0,
+        "lb": 0.45359237, "lbs": 0.45359237, "pound": 0.45359237,
+        "pounds": 0.45359237, "磅": 0.45359237,
+        "oz": 0.028349523125, "ounce": 0.028349523125, "ounces": 0.028349523125,
+        "盎司": 0.028349523125,
+        "ct": 0.0002, "carat": 0.0002, "克拉": 0.0002,
+    },
+    "time": {
+        "s": 1.0, "sec": 1.0, "second": 1.0, "seconds": 1.0, "秒": 1.0,
+        "ms": 0.001, "millisecond": 0.001, "milliseconds": 0.001, "毫秒": 0.001,
+        "min": 60.0, "minute": 60.0, "minutes": 60.0, "分钟": 60.0,
+        "h": 3600.0, "hr": 3600.0, "hour": 3600.0, "hours": 3600.0, "小时": 3600.0,
+        "day": 86400.0, "days": 86400.0, "天": 86400.0,
+        "week": 604800.0, "weeks": 604800.0, "周": 604800.0,
+        "year": 31557600.0, "years": 31557600.0, "年": 31557600.0,
+    },
+    "area": {
+        "m2": 1.0, "平方米": 1.0, "㎡": 1.0,
+        "km2": 1e6, "平方公里": 1e6, "㎢": 1e6,
+        "cm2": 1e-4, "平方厘米": 1e-4,
+        "ha": 1e4, "hectare": 1e4, "hectares": 1e4, "公顷": 1e4,
+        "acre": 4046.8564224, "acres": 4046.8564224, "英亩": 4046.8564224,
+        "ft2": 0.09290304, "平方英尺": 0.09290304,
+        "mu": 2000.0 / 3.0, "亩": 2000.0 / 3.0,
+    },
+    "volume": {
+        "l": 1.0, "liter": 1.0, "litre": 1.0, "liters": 1.0, "litres": 1.0, "升": 1.0,
+        "ml": 0.001, "milliliter": 0.001, "milliliters": 0.001, "毫升": 0.001,
+        "m3": 1000.0, "立方米": 1000.0,
+        "cm3": 0.001, "cc": 0.001, "立方厘米": 0.001,
+        "gal": 3.785411784, "gallon": 3.785411784, "gallons": 3.785411784, "加仑": 3.785411784,
+        "qt": 0.946352946, "quart": 0.946352946, "quarts": 0.946352946, "夸脱": 0.946352946,
+        "pt": 0.473176473, "pint": 0.473176473, "pints": 0.473176473, "品脱": 0.473176473,
+        "cup": 0.2365882365, "cups": 0.2365882365, "杯": 0.2365882365,
+        "floz": 0.0295735295625, "液量盎司": 0.0295735295625,
+    },
+    "speed": {
+        "m/s": 1.0, "mps": 1.0, "米每秒": 1.0,
+        "km/h": 1.0 / 3.6, "kph": 1.0 / 3.6, "公里每小时": 1.0 / 3.6,
+        "mph": 0.44704, "英里每小时": 0.44704,
+        "kn": 0.5144444444444445, "knot": 0.5144444444444445,
+        "knots": 0.5144444444444445, "节": 0.5144444444444445,
+        "ft/s": 0.3048, "fps": 0.3048,
+    },
+    "data": {
+        "b": 1.0, "byte": 1.0, "bytes": 1.0, "字节": 1.0,
+        "kb": 1000.0, "mb": 1e6, "gb": 1e9, "tb": 1e12, "pb": 1e15,
+        "kib": 1024.0, "mib": 1048576.0, "gib": 1073741824.0, "tib": 1099511627776.0,
+        "bit": 0.125, "bits": 0.125, "位": 0.125,
+    },
+    "angle": {
+        "deg": 1.0, "degree": 1.0, "degrees": 1.0, "度": 1.0, "°": 1.0,
+        "rad": 57.29577951308232, "radian": 57.29577951308232,
+        "radians": 57.29577951308232, "弧度": 57.29577951308232,
+        "grad": 0.9, "gon": 0.9, "百分度": 0.9,
+        "turn": 360.0, "圈": 360.0,
+    },
+    "pressure": {
+        "pa": 1.0, "帕": 1.0, "帕斯卡": 1.0,
+        "kpa": 1000.0, "千帕": 1000.0,
+        "mpa": 1e6, "兆帕": 1e6,
+        "bar": 1e5, "巴": 1e5,
+        "atm": 101325.0, "标准大气压": 101325.0,
+        "psi": 6894.757293168361,
+        "mmhg": 133.322387415, "torr": 133.322387415,
+    },
+    "energy": {
+        "j": 1.0, "joule": 1.0, "焦": 1.0, "焦耳": 1.0,
+        "kj": 1000.0, "千焦": 1000.0,
+        "cal": 4.184, "卡": 4.184, "卡路里": 4.184,
+        "kcal": 4184.0, "大卡": 4184.0, "千卡": 4184.0,
+        "wh": 3600.0, "瓦时": 3600.0,
+        "kwh": 3.6e6, "千瓦时": 3.6e6, "度电": 3.6e6,
+        "btu": 1055.05585262,
+        "ev": 1.602176634e-19, "电子伏": 1.602176634e-19,
+    },
+    "power": {
+        "w": 1.0, "watt": 1.0, "watts": 1.0, "瓦": 1.0,
+        "kw": 1000.0, "kilowatt": 1000.0, "千瓦": 1000.0,
+        "hp": 745.6998715822702, "horsepower": 745.6998715822702,
+        "马力": 745.6998715822702,
+    },
+}
+
+# Temperature is offset-based rather than multiplicative, so it gets its own path.
+TEMP_UNITS = {
+    "c": "C", "°c": "C", "℃": "C", "celsius": "C", "摄氏度": "C",
+    "f": "F", "°f": "F", "℉": "F", "fahrenheit": "F", "华氏度": "F",
+    "k": "K", "kelvin": "K", "开尔文": "K", "绝对温度": "K",
+}
+
+
+def _find_unit(name: str):
+    key = name.strip().lower()
+    for category, table in UNIT_TABLES.items():
+        if key in table:
+            return category, table[key]
+    return None
+
+
+def _to_celsius(value: float, unit: str) -> float:
+    if unit == "C":
+        return value
+    if unit == "F":
+        return (value - 32.0) * 5.0 / 9.0
+    return value - 273.15
+
+
+def _from_celsius(value: float, unit: str) -> float:
+    if unit == "C":
+        return value
+    if unit == "F":
+        return value * 9.0 / 5.0 + 32.0
+    return value + 273.15
+
+
+def convert_units(value, source: str, target: str) -> float:
+    """Convert between units of the same family, or between temperatures."""
+    src_key = source.strip().lower()
+    dst_key = target.strip().lower()
+
+    if src_key in TEMP_UNITS or dst_key in TEMP_UNITS:
+        if src_key not in TEMP_UNITS:
+            raise CalcError(tf("单位不属于同一类别: {a} → {b}", a=source, b=target))
+        if dst_key not in TEMP_UNITS:
+            raise CalcError(tf("单位不属于同一类别: {a} → {b}", a=source, b=target))
+        celsius = _to_celsius(float(value), TEMP_UNITS[src_key])
+        return _from_celsius(celsius, TEMP_UNITS[dst_key])
+
+    left = _find_unit(src_key)
+    right = _find_unit(dst_key)
+    if left is None:
+        raise CalcError(tf("未知单位: {name}", name=source))
+    if right is None:
+        raise CalcError(tf("未知单位: {name}", name=target))
+    if left[0] != right[0]:
+        raise CalcError(tf("单位不属于同一类别: {a} → {b}", a=source, b=target))
+    return float(value) * left[1] / right[1]
+
+
+def to_fraction(value) -> tuple[Fraction, bool]:
+    """Best rational approximation, plus whether it is exact."""
+    if isinstance(value, int):
+        return Fraction(value), True
+    frac = Fraction(value).limit_denominator(1_000_000)
+    try:
+        exact = Fraction(Decimal(repr(float(value)))) == frac
+    except (InvalidOperation, ValueError):
+        exact = False
+    if not exact:
+        # 2/3 arrives as 0.6666666666666666, which no decimal fraction equals;
+        # treat anything within float noise as exact instead of crying "≈".
+        scale = max(1.0, abs(float(value)))
+        exact = abs(float(frac) - float(value)) <= 1e-14 * scale
+    return frac, exact
+
+
+def fraction_text(value) -> str:
+    frac, exact = to_fraction(value)
+    sign = "-" if frac < 0 else ""
+    numerator, denominator = abs(frac.numerator), frac.denominator
+    if denominator == 1:
+        body = str(numerator)
+    else:
+        body = f"{numerator}/{denominator}"
+    text = sign + body
+    # A mixed number only helps when the denominator is small enough to read.
+    if 1 < denominator <= 99 and numerator > denominator:
+        whole, rest = divmod(numerator, denominator)
+        text += f" ({sign}{whole} {rest}/{denominator})"
+    return ("" if exact else t("≈ ")) + text
+
+
+def sci_parts(value) -> tuple[str, int]:
+    """Mantissa text and power of ten, keeping every digit of an int."""
+    if isinstance(value, int):
+        negative = value < 0
+        digits = str(abs(value))
+        exponent = len(digits) - 1
+        tail = digits[1:].rstrip("0")
+        mantissa = digits[0] + ("." + tail if tail else "")
+        return ("-" if negative else "") + mantissa, exponent
+    if value == 0:
+        return "0", 0
+    negative = value < 0
+    mantissa, exponent = f"{abs(value):.15e}".split("e")
+    mantissa = mantissa.rstrip("0").rstrip(".")
+    return ("-" if negative else "") + mantissa, int(exponent)
+
+
+def sci_text(value) -> str:
+    mantissa, exponent = sci_parts(value)
+    if exponent == 0:
+        return mantissa
+    return f"{mantissa} × 10^{exponent}"
+
+
 PRETTY_MULTI = [("sqrt(", "√("), ("cbrt(", "∛("), ("//", "//"), ("**", "^"), ("phi", "φ"), ("pi", "π")]
 PRETTY_CHARS = {"*": "×", "/": "÷", "-": "−"}
 
@@ -1609,7 +1841,8 @@ def help_box(st: State, pal: Palette, width: int):
         [("        ", label), ("mod clamp lerp gamma erf degrees radians", body)],
         [(t("按键    "), label), (t("↑↓ 历史  Tab 补全  F2 角度  F3 M+  F4 M取  F5 复制"), body)],
         [("        ", label), (t("F6 绘图  PgUp/PgDn 缩放  ^V 粘贴  Esc 清空"), body)],
-        [(t("命令    "), label), (":deg :rad :clear :mc :m+ :m- :plot :range :calc :quit", body)],
+        [(t("命令    "), label), (":deg :rad :clear :mc :m+ :m- :quit", body)],
+        [("        ", label), (":plot :range :calc :unit :frac :sci", body)],
         [(t("提示    "), label), (t("绘图输入 f(x)，例如 sin(x) · x^2/4 · 1/x"), dim)],
     ]
     for segments in content:
@@ -4163,6 +4396,33 @@ def current_value(st: State):
     return st.ans if st.last_ok else None
 
 
+def _commit_result(st: State, raw: str, shown: str, value) -> None:
+    """Route a command result through the same slot a normal calculation uses."""
+    st.ans = value
+    st.last_raw = raw
+    st.last_result = shown
+    st.last_ok = True
+    st.error = ""
+    st.history.append((raw, shown))
+    del st.history[:-100]
+    st.buffer = ""
+    st.cursor = 0
+
+
+def _split_unit_args(rest: str):
+    """Split ':unit 10 km mi', ':unit 10km mi' and ':unit 10 km to mi' alike."""
+    text = rest.replace("->", " ").replace("→", " ").replace("=", " ")
+    text = re.sub(r"\bto\b", " ", text, flags=re.IGNORECASE)
+    tokens = [tok for tok in re.split(r"\s+", text.strip()) if tok]
+    if len(tokens) == 3:
+        return tokens[0], tokens[1], tokens[2]
+    if len(tokens) == 2:
+        match = re.fullmatch(r"(.+?)([a-zA-Zµμ°℃℉㎡㎢/\u4e00-\u9fff]+)", tokens[0])
+        if match:
+            return match.group(1), match.group(2), tokens[1]
+    return None
+
+
 def run_command(text: str, st: State) -> None:
     raw = text[1:].strip()
     name, _, rest = raw.partition(" ")
@@ -4225,6 +4485,25 @@ def run_command(text: str, st: State) -> None:
         st.mode = "graph"
         st.help_open = False
         st.error = ""
+    elif command in ("unit", "conv", "convert"):
+        parsed = _split_unit_args(rest)
+        if not parsed:
+            raise CalcError(t("用法：:unit 数值 原单位 目标单位，例如 :unit 10 km mi"))
+        value_text, source, target = parsed
+        value = calc(value_text, st)
+        result = convert_units(value, source, target)
+        shown = f"{fmt_number(result)} {target}"
+        _commit_result(st, text, shown, result)
+    elif command in ("frac", "fraction"):
+        if not rest:
+            raise CalcError(t("用法：:frac 数值，例如 :frac 0.75"))
+        value = calc(rest, st)
+        _commit_result(st, text, fraction_text(value), value)
+    elif command in ("sci", "science", "scientific"):
+        if not rest:
+            raise CalcError(t("用法：:sci 数值，例如 :sci 1.23e10"))
+        value = calc(rest, st)
+        _commit_result(st, text, sci_text(value), value)
     elif command in ("quit", "exit", "q"):
         raise SystemExit
     else:
@@ -4451,6 +4730,13 @@ Keys
 Graph
   F6 opens the plot; type an expression in x, Enter locks f(x)
   :plot sin(x)   :range -10 10   :resetgraph   :calc
+
+Convert
+  :unit 10 km mi       units: length, mass, time, area, volume, speed,
+                       data, angle, pressure, energy, power, temperature
+  :unit 10 公里 英里   Chinese unit names work too
+  :frac 0.75           decimal -> fraction      (3/4)
+  :sci 1.23e10         scientific notation      (1.23 × 10^10)
 """
         )
         return
@@ -4482,6 +4768,13 @@ Graph
 绘图 / Graph
   F6 打开函数图像，输入含 x 的表达式；Enter 固定当前 f(x)
   :plot sin(x)   :range -10 10   :resetgraph   :calc
+
+换算 / Convert
+  :unit 10 km mi        单位换算：长度、质量、时间、面积、体积、速度、
+                        数据、角度、压力、能量、功率、温度
+  :unit 10 公里 英里     也支持中文单位名
+  :frac 0.75            小数化分数 → 3/4
+  :sci 1.23e10          科学计数法 → 1.23 × 10^10
 """
     )
 
