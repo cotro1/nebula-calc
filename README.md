@@ -268,6 +268,17 @@ Type `nasa` (any case) and press `Enter`:
 - a short grant transition leads into a near-visual `LEO MISSION CONTROL`: an animated orbit viewport (Earth, several nested orbital tracks, spacecraft drifting slowly along them, stars) plus live altitude, velocity, signal, pass-progress, inclination and solar-current gauges, an S-band signal waterfall, ground-station / AOS–LOS data and one status line;
 - the state is memory-only: `^C` and a restart bring back the normal calculator.
 
+### A-share market terminal
+
+Type `stock` (also `a股` / `股市`, any case) and press `Enter`:
+
+- a four-index strip on top (SSE / SZSE / ChiNext / Hang Seng) with numbers that drift each frame; narrow terminals fold it into two rows of two;
+- a watchlist of code, name, last price, change, delta, volume and an intraday sparkline, with the **A-share convention: red means up, green means down**, plus `▲▼` arrows and a highlighted selected row;
+- below that: a rolling news line, a leek index (greed / neutral / panic), sector heat in two columns, and a breadth bar of advancers / flat / decliners;
+- `↑↓` selects, `←→` pages, `Enter` opens the detail view, `Esc` steps back and then exits;
+- the detail view is an area-chart intraday curve, a five-level order book with depth bars, day high/low, amplitude, volume, turnover rate and P/E;
+- every quote is **simulated** — the header says `SIMULATED QUOTES · NOT LIVE DATA`, and nothing hits the network or the disk.
+
 ## Implementation notes
 
 - **Safe evaluation**: no `eval`. An `ast` whitelist allows numbers, constants, function calls and basic operators only.
@@ -287,7 +298,8 @@ Type `nasa` (any case) and press `Enter`:
 - **The cross is a renderer, not a sprite**: two prisms are sampled into a point cloud, rotated, projected with perspective and resolved through a z-buffer; brightness comes from a headlight plus a key light and a specular term, the silhouette is chamfered for a metal rim, and the halo is a cheap bloom pass.
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
 - **NASA is memory-only too**: the access gate, access code, LEO pass, orbit viewport and telemetry never enter the session file; the password flow, grant animation, visual dashboard and English rendering are covered by tests.
-- **Test coverage**: 91 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes — run on both Linux and Windows in CI.
+- **The A-share terminal is a pure renderer**: the same state and tick always produce the same frame, quotes are simulated in memory, and nothing touches the network or the session file.
+- **Test coverage**: 97 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes — run on both Linux and Windows in CI.
 
 ## Files
 
@@ -310,6 +322,14 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.11
+
+- New `stock` easter egg (also `a股` / `股市`): an A-share market terminal with the red-up / green-down convention, an index strip, a watchlist, intraday sparklines, rolling news, a leek index, sector heat and a breadth bar.
+- `Enter` opens a per-stock detail view: an area-chart intraday curve, a five-level order book with depth bars, day high/low, amplitude, volume, turnover rate and P/E.
+- Keys: `↑↓` select, `←→` page, `Enter` detail, `Esc` steps back; the state is memory-only and a restart brings back the calculator.
+- The layout adapts to the terminal: narrow windows fold the index strip into two rows and show fewer names, wide ones lengthen the sparklines; numeric columns are right-aligned, the header gets a bright colour and a rule, rows are zebra-striped, and overall contrast was raised.
+- Six new tests (97 in total) cover triggers, multi-size rendering, the up/down colour values, the detail view and a Chinese-free English UI.
 
 ### 1.10
 

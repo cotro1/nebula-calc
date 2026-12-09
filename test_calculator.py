@@ -974,6 +974,109 @@ class NasaTests(unittest.TestCase):
         self.assertFalse(activated[0].moss)
 
 
+class StockTests(unittest.TestCase):
+    """The A-share terminal: simulated quotes, A-share colours, Esc recovery."""
+
+    def setUp(self):
+        c.set_lang("zh")
+        self.addCleanup(c.set_lang, "zh")
+
+    def test_trigger_accepts_stock_and_chinese_aliases(self):
+        for text in ("stock", "STOCK", " Stock ", "a股", "股市"):
+            self.assertTrue(c.is_stock_trigger(text), text)
+        for text in ("sto", "stock1", "stocks", "", "sin(stock)", "600519"):
+            self.assertFalse(c.is_stock_trigger(text), text)
+
+    def test_watchlist_fits_and_keeps_red_up_green_down(self):
+        palette = c.Palette(False)
+        state = c.State(stock_tick=42)
+        for cols, rows in ((60, 20), (80, 26), (100, 32), (120, 40)):
+            lines = c.build_stock_frame(state, palette, cols, rows)
+            self.assertEqual(len(lines), rows, (cols, rows))
+            for line in lines:
+                self.assertLessEqual(c.text_width(line), cols, (cols, rows))
+            joined = "\n".join(lines)
+            self.assertIn("A股行情终端", joined)
+            self.assertIn("模拟行情", joined)
+            self.assertIn("快讯", joined)
+            self.assertIn("韭菜指数", joined)
+            self.assertIn("板块热度", joined)
+            self.assertIn("600519", joined)
+
+        # With colour on,上涨 must be the A-share red and 下跌 the green.
+        coloured = "\n".join(c.build_stock_frame(state, c.Palette(True), 100, 32))
+        self.assertIn("38;2;%d;%d;%d" % c.STOCK_UP, coloured)
+        self.assertIn("38;2;%d;%d;%d" % c.STOCK_DOWN, coloured)
+        # Red must lead on the up colour, green on the down colour.
+        self.assertGreater(c.STOCK_UP[0], c.STOCK_UP[1])
+        self.assertGreater(c.STOCK_UP[0], c.STOCK_UP[2])
+        self.assertGreater(c.STOCK_DOWN[1], c.STOCK_DOWN[0])
+        self.assertGreater(c.STOCK_DOWN[1], c.STOCK_DOWN[2])
+
+    def test_quotes_are_deterministic_and_bounded(self):
+        for index in range(len(c.STOCK_UNIVERSE)):
+            a = c._stock_quote(index, 30)
+            b = c._stock_quote(index, 30)
+            self.assertEqual(a, b)
+            price, change, delta = a
+            self.assertGreater(price, 0)
+            self.assertAlmostEqual(delta, price - c.STOCK_UNIVERSE[index][2])
+            self.assertLess(abs(change), 0.12)
+        self.assertNotEqual(c._stock_quote(0, 30), c._stock_quote(0, 31))
+
+    def test_detail_frame_has_book_and_same_dimensions(self):
+        palette = c.Palette(False)
+        state = c.State(stock_tick=12, stock_selected=2, stock_detail=True)
+        for cols, rows in ((70, 24), (100, 32)):
+            lines = c.build_stock_detail_frame(state, palette, cols, rows)
+            self.assertEqual(len(lines), rows)
+            for line in lines:
+                self.assertLessEqual(c.text_width(line), cols, (cols, rows))
+            joined = "\n".join(lines)
+            self.assertIn("601318", joined)
+            self.assertIn("五档盘口", joined)
+            self.assertIn("卖五", joined)
+            self.assertIn("买一", joined)
+            self.assertIn("市盈率", joined)
+
+    def test_english_frame_has_no_chinese_leak(self):
+        c.set_lang("en")
+        state = c.State(stock_tick=42)
+        palette = c.Palette(False)
+        for frame in (c.build_stock_frame(state, palette, 100, 32),
+                      c.build_stock_detail_frame(state, palette, 100, 32)):
+            joined = "\n".join(frame)
+            self.assertNotRegex(joined, r"[\u4e00-\u9fff]")
+            self.assertIn("MARKET TERMINAL", joined)
+        detail = "\n".join(c.build_stock_detail_frame(state, palette, 100, 32))
+        self.assertIn("SELL 5", detail)
+        self.assertIn("BUY 1", detail)
+
+    def test_stock_start_restores_state_on_esc(self):
+        state = c.State()
+        palette = c.Palette(False, backdrop=(9, 14, 26))
+
+        class Reader:
+            def __init__(self):
+                self.keys = iter(("up", "down", "right", "enter", "esc", "esc"))
+
+            def poll(self, timeout=None):
+                return next(self.keys, "esc")
+
+        with mock.patch.multiple(
+            c,
+            present=lambda *args, **kwargs: None,
+            term_size=lambda: (100, 32),
+        ):
+            self.assertTrue(c.stock_start(state, palette, Reader()))
+
+        self.assertFalse(state.stock)
+        self.assertFalse(state.stock_detail)
+        self.assertEqual(palette.backdrop, (9, 14, 26))
+        self.assertIsNone(state.stock_backdrop)
+        self.assertEqual(state.buffer, "")
+
+
 class CrossTests(unittest.TestCase):
     """The GOD easter egg: a rotating 3D cross rendered from a point cloud."""
 

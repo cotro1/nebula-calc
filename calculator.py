@@ -25,7 +25,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.10"
+VERSION = "1.11"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -181,6 +181,59 @@ EN_TEXT = {
     "[SYS] clear —— 清屏": "[SYS] clear -- clear screen",
     "[SYS] <命令> —— 提权后执行任意 {shell} 命令": "[SYS] <command> -- run any {shell} command once escalated",
     "[DENY] 权限不足 · 请输入 sudo 并校验密码": "[DENY] insufficient privileges · type sudo and pass verification",
+    # --- easter egg: A-share market terminal ---
+    "A股行情终端": "A-SHARE MARKET TERMINAL",
+    "模拟行情 · 非实时数据": "SIMULATED QUOTES · NOT LIVE DATA",
+    "上证指数": "SSE COMPOSITE",
+    "深证成指": "SZSE COMPONENT",
+    "创业板指": "CHINEXT INDEX",
+    "恒生指数": "HANG SENG INDEX",
+    "上证": "SSE", "深证": "SZSE", "创业板": "GEM", "恒指": "HSI",
+    "代码": "CODE",
+    "名称": "NAME",
+    "现价": "LAST",
+    "涨跌幅": "CHANGE",
+    "涨跌额": "DELTA",
+    "成交量": "VOLUME",
+    "分时": "INTRADAY",
+    "快讯": "NEWS",
+    "涨停": "LIMIT UP",
+    "跌停": "LIMIT DOWN",
+    "韭菜指数": "LEEK INDEX",
+    "板块热度": "SECTOR HEAT",
+    "算力": "AI COMPUTE", "白酒": "LIQUOR", "新能源": "NEW ENERGY", "半导体": "CHIPS",
+    "贪婪": "GREED",
+    "恐慌": "PANIC",
+    "观望": "NEUTRAL",
+    "↑↓ 选股   ENTER 详情   ESC 返回": "UP/DOWN select   ENTER detail   ESC back",
+    "←→ 翻页   ENTER 返回列表   ESC 退出": "LEFT/RIGHT page   ENTER back   ESC exit",
+    "五档盘口": "ORDER BOOK",
+    "卖五": "SELL 5", "卖四": "SELL 4", "卖三": "SELL 3", "卖二": "SELL 2", "卖一": "SELL 1",
+    "买一": "BUY 1", "买二": "BUY 2", "买三": "BUY 3", "买四": "BUY 4", "买五": "BUY 5",
+    "今日最高": "DAY HIGH", "今日最低": "DAY LOW", "成交额": "TURNOVER", "市盈率": "P/E",
+    "涨跌家数": "BREADTH",
+    "两市成交额": "TURNOVER",
+    "北向资金": "NORTHBOUND",
+    "1.24万亿": "1.24T",
+    "+42.6亿": "+42.6B",
+    "振幅": "AMPLITUDE",
+    "换手率": "TURNOVER RATE",
+    "贵州茅台": "MOUTAI",
+    "宁德时代": "CATL",
+    "中国平安": "PING AN",
+    "五粮液": "WULIANGYE",
+    "比亚迪": "BYD",
+    "招商银行": "CMB",
+    "中芯国际": "SMIC",
+    "紫金矿业": "ZIJIN MINING",
+    "美的集团": "MIDEA GROUP",
+    "长江电力": "CYPC",
+    "北向资金净流入 42.6 亿": "NORTHBOUND INFLOW 4.26B CNY",
+    "算力板块领涨，CPO 概念活跃": "AI COMPUTE LEADS, CPO ACTIVE",
+    "两市成交额突破 1.2 万亿": "TURNOVER TOPS 1.2T CNY",
+    "白酒板块回调，机构称长期逻辑未变": "LIQUOR PULLBACK, LONG-TERM INTACT",
+    "新能源车销量同比 +28%": "EV SALES UP 28% YOY",
+    "券商：震荡市中关注高股息": "BROKERS: FAVOUR HIGH DIVIDENDS",
     # --- easter egg: NASA access portal and LEO console ---
     "输入访问码": "ENTER CODE",
     "拒绝访问": "ACCESS DENIED",
@@ -971,6 +1024,14 @@ class State:
     nasa_hits: list = field(default_factory=list)
     nasa_orbit_rect: tuple = (0, 0, 0, 0)
     nasa_backdrop: tuple | None = None
+    # A-share terminal is memory-only, like the NASA console.
+    stock: bool = False
+    stock_tick: int = 0
+    stock_selected: int = 0
+    stock_page: int = 0
+    stock_detail: bool = False
+    stock_news_at: int = 0
+    stock_backdrop: tuple | None = None
 
 
 def _finite_number(value) -> bool:
@@ -5518,6 +5579,488 @@ def nasa_start(st: State, pal: Palette, reader=None, rng=None) -> bool:
     return True
 
 
+# --------------------------------------------------------------------------
+# easter egg: A-share market terminal
+# --------------------------------------------------------------------------
+#
+# Everything here is simulated and memory-only. Prices wander deterministically
+# with the frame counter so a redraw never jumps, and nothing touches the
+# session file. Red means UP and green means DOWN — the A-share convention.
+
+STOCK_TRIGGER = "stock"
+STOCK_ALIASES = ("a股", "股市")
+STOCK_BG = (6, 9, 14)
+STOCK_PANEL = (19, 27, 39)
+STOCK_PANEL_HI = (33, 52, 76)
+STOCK_UP = (255, 92, 106)
+STOCK_DOWN = (0, 222, 122)
+STOCK_FLAT = (160, 172, 188)
+STOCK_GOLD = (252, 210, 92)
+STOCK_CYAN = (116, 224, 246)
+STOCK_TEXT = (238, 243, 252)
+STOCK_MUTED = (158, 176, 200)
+STOCK_BORDER = (80, 102, 132)
+STOCK_HEAD = (132, 202, 255)
+STOCK_CODE = (172, 200, 228)
+STOCK_PAGE_SIZE = 8
+SPARK_CHARS = "▁▂▃▄▅▆▇█"
+
+# code, name, reference price, reference change, volume (10k lots), P/E
+STOCK_UNIVERSE = (
+    ("600519", "贵州茅台", 1682.00, 0.0234, 12.8, 28.4),
+    ("300750", "宁德时代", 213.45, -0.0112, 45.2, 21.7),
+    ("601318", "中国平安", 52.36, 0.0087, 88.6, 9.3),
+    ("000858", "五粮液", 138.90, 0.0156, 31.4, 17.8),
+    ("002594", "比亚迪", 256.78, -0.0234, 52.1, 24.6),
+    ("600036", "招商银行", 35.42, 0.0045, 96.3, 6.8),
+    ("688981", "中芯国际", 58.30, 0.0456, 73.9, 62.1),
+    ("601899", "紫金矿业", 17.85, -0.0067, 121.5, 14.2),
+    ("000333", "美的集团", 68.20, 0.0123, 38.7, 12.9),
+    ("600900", "长江电力", 28.90, 0.0021, 64.2, 19.5),
+)
+STOCK_INDICES = (
+    ("上证指数", "上证", 3284.16, 0.0083),
+    ("深证成指", "深证", 10412.55, 0.0124),
+    ("创业板指", "创业板", 2078.90, -0.0041),
+    ("恒生指数", "恒指", 19234.70, 0.0067),
+)
+STOCK_NEWS = (
+    "北向资金净流入 42.6 亿",
+    "算力板块领涨，CPO 概念活跃",
+    "两市成交额突破 1.2 万亿",
+    "白酒板块回调，机构称长期逻辑未变",
+    "新能源车销量同比 +28%",
+    "券商：震荡市中关注高股息",
+)
+STOCK_SECTORS = (
+    ("算力", 0.0342),
+    ("白酒", -0.0121),
+    ("新能源", 0.0089),
+    ("半导体", 0.0215),
+)
+
+
+def is_stock_trigger(text: str) -> bool:
+    value = text.strip().lower()
+    return value == STOCK_TRIGGER or value in STOCK_ALIASES
+
+
+def _stock_wave(seed: int, tick: int) -> float:
+    return (math.sin(tick * 0.13 + seed * 1.7) * 0.0032
+            + math.sin(tick * 0.047 + seed * 0.9) * 0.0016)
+
+
+def _stock_quote(index: int, tick: int) -> tuple[float, float, float]:
+    """Return (price, change ratio, delta) for one catalogue entry."""
+    _code, _name, base, change, _volume, _pe = STOCK_UNIVERSE[index]
+    change = change + _stock_wave(index, tick)
+    price = base * (1.0 + change)
+    return price, change, price - base
+
+
+def _stock_index_quote(index: int, tick: int) -> tuple[float, float]:
+    _name, _short, base, change = STOCK_INDICES[index]
+    change = change + _stock_wave(index + 20, tick) * 0.6
+    return base * (1.0 + change), change
+
+
+def _stock_spark(seed: int, tick: int, width: int, change: float = 0.0) -> str:
+    """Intraday sparkline: drifts the way the stock is trading, with light noise."""
+    if width <= 0:
+        return ""
+    vals = []
+    for i in range(width):
+        progress = i / max(1, width - 1)
+        drift = change * 55.0 * (progress - 0.5)
+        noise = (math.sin(tick * 0.17 + i * 0.85 + seed * 1.3) * 0.18
+                 + math.sin(tick * 0.061 + i * 0.31 + seed) * 0.10)
+        vals.append(drift + noise)
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    return "".join(SPARK_CHARS[int((v - lo) / span * 7)] for v in vals)
+
+
+def _stock_color(change: float, pal: Palette, bold: bool = False) -> str:
+    if change > 0:
+        return pal.style(STOCK_UP, bold=bold)
+    if change < 0:
+        return pal.style(STOCK_DOWN, bold=bold)
+    return pal.style(STOCK_FLAT, bold=bold)
+
+
+def _stock_volume_text(volume: float) -> str:
+    """The catalogue stores volume in 10k lots; spell it out per language."""
+    if LANG == "en":
+        return "%.0fk" % (volume * 10.0)
+    return "%.1f万" % volume
+
+
+def _stock_sign(change: float) -> str:
+    return "▲" if change > 0 else ("▼" if change < 0 else "—")
+
+
+def _stock_pct(change: float) -> str:
+    return "%+.2f%%" % (change * 100.0)
+
+
+def _stock_pad(text: str, width: int) -> str:
+    text = cut_text(text, max(1, width), "…")
+    return text + " " * max(0, width - text_width(text))
+
+
+def _stock_pad_r(text: str, width: int) -> str:
+    """Right-align numbers so the decimal points line up down the column."""
+    text = cut_text(text, max(1, width), "…")
+    return " " * max(0, width - text_width(text)) + text
+
+
+def _stock_center(text: str, width: int) -> str:
+    pad = max(0, width - text_width(text))
+    left = pad // 2
+    return " " * left + text + " " * (pad - left)
+
+
+def _stock_columns(cols: int) -> list[int]:
+    # 6 separators sit between the 7 columns, so leave room for them too.
+    spark = max(8, min(20, cols - 70))
+    widths = [8, 14, 12, 11, 11, 10, spark]
+    total = sum(widths)
+    if total + len(widths) - 1 > cols - 2:
+        factor = (cols - 2 - (len(widths) - 1)) / total
+        # Keep the code column wide enough that it never collides with the name.
+        widths = [max(7 if i == 0 else 3, int(w * factor)) for i, w in enumerate(widths)]
+    return widths
+
+
+def _stock_page_size(rows: int) -> int:
+    """Short terminals show fewer names so the summary blocks still fit."""
+    return max(4, min(10, rows - 20))
+
+
+def _stock_fill(lines: list[str], cols: int, rows: int) -> list[str]:
+    while len(lines) < rows:
+        lines.append(" " * cols)
+    return lines[:rows]
+
+
+def build_stock_frame(st: State, pal: Palette, cols: int, rows: int) -> list[str]:
+    """Draw the watchlist. Pure: same state and tick always produce the same frame."""
+    tick = st.stock_tick
+    widths = _stock_columns(cols)
+    table_w = sum(widths) + len(widths) - 1
+    left = max(0, (cols - table_w) // 2)
+    rule = pal.style(STOCK_BORDER) + "─" * cols
+
+    title = t("A股行情终端")
+    lines = [
+        " " * (max(0, cols - text_width(title)) // 2) + gradient(title, pal, tick * 0.02),
+        _stock_center(pal.style(STOCK_MUTED) + t("模拟行情 · 非实时数据"), cols),
+        "",
+        rule,
+    ]
+
+    # Index strip: four across on wide terminals, two rows of two on narrow ones.
+    per_row = 4 if (cols - 6) // 4 >= 20 else 2
+    cell_w = max(1, (cols - 6) // per_row)
+    for row_start in range(0, len(STOCK_INDICES), per_row):
+        index_line = ""
+        for i in range(row_start, min(row_start + per_row, len(STOCK_INDICES))):
+            price, change = _stock_index_quote(i, tick)
+            label = t(STOCK_INDICES[i][1])
+            # Narrow cells drop the arrow and a decimal place instead of clipping.
+            compact = cell_w < text_width(label) + 16
+            price_text = format(price, ".1f" if compact else ".2f")
+            arrow = "" if compact else _stock_sign(change)
+            value = "%s %s %s%s" % (label, price_text, arrow, _stock_pct(change))
+            if text_width(value) <= cell_w:
+                body = (pal.style(STOCK_TEXT, bold=True) + label + " "
+                        + pal.style(STOCK_GOLD, bold=True) + price_text + " "
+                        + _stock_color(change, pal, bold=True) + arrow + _stock_pct(change))
+                body += " " * (cell_w - text_width(value))
+            else:
+                body = _stock_color(change, pal) + _stock_pad(value, cell_w)
+            index_line += body + "  "
+        lines.append(index_line)
+    lines.append(rule)
+
+    # Header row: bright, with its own underline so it separates from the data.
+    headers = ("代码", "名称", "现价", "涨跌幅", "涨跌额", "成交量", "分时")
+    right_cols = {2, 3, 4, 5}
+    header = " ".join((_stock_pad_r if i in right_cols else _stock_pad)(t(h), w)
+                      for i, (h, w) in enumerate(zip(headers, widths)))
+    lines.append(" " * left + pal.style(STOCK_HEAD, bold=True) + header)
+    lines.append(" " * left + pal.style(STOCK_BORDER) + "┄" * table_w)
+
+    page_size = _stock_page_size(rows)
+    page = st.stock_page
+    start = page * page_size
+    entries = STOCK_UNIVERSE[start:start + page_size]
+    for offset, entry in enumerate(entries):
+        index = start + offset
+        price, change, delta = _stock_quote(index, tick)
+        code, name, _base, _ref, volume, _pe = entry
+        selected = index == st.stock_selected
+        # Zebra striping keeps the eye on one row while scanning the table.
+        bg = STOCK_PANEL_HI if selected else (STOCK_PANEL if offset % 2 else None)
+        cells: list[str] = []
+
+        def add(text: str, rgb, bold: bool = False, right: bool = False) -> None:
+            width = widths[len(cells)]
+            pad = _stock_pad_r if right else _stock_pad
+            cells.append(pal.style(rgb, bold=bold, bg=bg) + pad(text, width))
+
+        add(code, STOCK_CYAN if selected else STOCK_CODE, bold=selected)
+        add(t(name), STOCK_TEXT, bold=True if selected else False)
+        add(format(price, ",.2f"), STOCK_GOLD if selected else STOCK_TEXT,
+            bold=selected, right=True)
+        add(_stock_sign(change) + _stock_pct(change),
+            STOCK_UP if change > 0 else (STOCK_DOWN if change < 0 else STOCK_FLAT),
+            bold=True, right=True)
+        add("%+.2f" % delta,
+            STOCK_UP if delta > 0 else (STOCK_DOWN if delta < 0 else STOCK_FLAT),
+            right=True)
+        add(_stock_volume_text(volume), STOCK_MUTED, right=True)
+        add(_stock_spark(index, tick, widths[6], change),
+            STOCK_UP if change > 0 else (STOCK_DOWN if change < 0 else STOCK_FLAT))
+        lines.append(" " * left + " ".join(cells))
+
+    lines.append(rule)
+    news = t(STOCK_NEWS[(tick // 10) % len(STOCK_NEWS)])
+    lines.append(" " * left + pal.style(STOCK_UP, bold=True) + "● " + t("快讯") + "  "
+                 + pal.style(STOCK_TEXT) + news)
+
+    mood = 50.0 + 40.0 * math.sin(tick * 0.07)
+    filled = max(0, min(10, int(mood / 10.0)))
+    mood_color = (STOCK_UP if mood > 65 else
+                  (STOCK_DOWN if mood < 35 else STOCK_FLAT))
+    mood_text = t("贪婪") if mood > 65 else (t("恐慌") if mood < 35 else t("观望"))
+    lines.append(" " * left + pal.style(STOCK_MUTED) + t("韭菜指数") + "  "
+                 + pal.style(mood_color) + "█" * filled
+                 + pal.style(STOCK_BORDER) + "░" * (10 - filled) + "  "
+                 + pal.style(mood_color, bold=True) + mood_text)
+
+    lines.append("")
+    # Sector heat, two per line so it stays legible instead of running wide.
+    half_w = max(26, min(30, cols // 3))
+    lines.append(" " * left + pal.style(STOCK_HEAD, bold=True) + t("板块热度"))
+    for i in range(0, len(STOCK_SECTORS), 2):
+        blocks = []
+        for j in range(i, min(i + 2, len(STOCK_SECTORS))):
+            name, change = STOCK_SECTORS[j]
+            wave = change + _stock_wave(40 + j, tick) * 0.5
+            strength = min(6, max(1, int(abs(wave) * 190)))
+            sector_color = STOCK_UP if wave > 0 else STOCK_DOWN
+            bar = "█" * strength + "░" * (6 - strength)
+            label = _stock_pad(t(name), 11)
+            visible = 11 + 6 + 1 + 6
+            block = (label + pal.style(sector_color) + bar + " "
+                     + pal.style(sector_color, bold=True) + _stock_pct(wave))
+            blocks.append(block + " " * max(0, half_w - visible))
+        lines.append(" " * left + "".join(blocks))
+
+    if rows >= 27:
+        lines.append("")
+    # Breadth: how many names are up / flat / down, as a proportional bar.
+    total = 3500
+    mood_ref = 50.0 + 40.0 * math.sin(tick * 0.07)
+    up_n = int(total * mood_ref / 100.0)
+    flat_n = 72
+    down_n = max(0, total - up_n - flat_n)
+    bar_w = 20
+    up_w = max(0, round(bar_w * up_n / total))
+    flat_w = max(0, round(bar_w * flat_n / total))
+    down_w = max(0, bar_w - up_w - flat_w)
+    lines.append(
+        " " * left + pal.style(STOCK_MUTED) + t("涨跌家数") + "  "
+        + pal.style(STOCK_UP) + "█" * up_w
+        + pal.style(STOCK_FLAT) + "█" * flat_w
+        + pal.style(STOCK_DOWN) + "█" * down_w + "  "
+        + pal.style(STOCK_UP, bold=True) + format(up_n, ",") + "  "
+        + pal.style(STOCK_FLAT, bold=True) + format(flat_n, ",") + "  "
+        + pal.style(STOCK_DOWN, bold=True) + format(down_n, ",")
+    )
+    lines.append(
+        " " * left + pal.style(STOCK_MUTED) + t("两市成交额") + "  "
+        + pal.style(STOCK_GOLD, bold=True) + t("1.24万亿") + "    "
+        + pal.style(STOCK_MUTED) + t("北向资金") + "  "
+        + pal.style(STOCK_UP, bold=True) + t("+42.6亿")
+    )
+
+    hint = t("↑↓ 选股   ENTER 详情   ESC 返回")
+    lines.append("")
+    lines.append(_stock_center(pal.style(STOCK_MUTED) + hint, cols))
+    return _stock_fill(lines, cols, rows)
+
+
+def build_stock_detail_frame(st: State, pal: Palette, cols: int, rows: int) -> list[str]:
+    """Draw a larger intraday view with a five-level order book."""
+    tick = st.stock_tick
+    index = st.stock_selected
+    price, change, delta = _stock_quote(index, tick)
+    code, name, base, _ref, volume, pe = STOCK_UNIVERSE[index]
+    color = STOCK_UP if change > 0 else (STOCK_DOWN if change < 0 else STOCK_FLAT)
+    rule = pal.style(STOCK_BORDER) + "─" * cols
+
+    title = t("A股行情终端")
+    lines = [
+        " " * (max(0, cols - text_width(title)) // 2) + gradient(title, pal, tick * 0.02),
+        "",
+        _stock_center(pal.style(STOCK_CYAN, bold=True) + code + "   "
+                      + pal.style(STOCK_TEXT, bold=True) + t(name), cols),
+        _stock_center(pal.style(color, bold=True)
+                      + format(price, ",.2f") + "   "
+                      + _stock_sign(change) + _stock_pct(change) + "   "
+                      + "%+.2f" % delta, cols),
+        "",
+        rule,
+    ]
+
+    # Intraday bars: a drifted random walk, so it reads like a real session
+    # instead of a decorative sine wave. Seeded by the code, so it is stable.
+    chart_w = min(cols - 8, 56)
+    levels = max(4, min(8, rows - 19))
+    rng = random.Random(0x5EED + index * 131)
+    walk = 0.5
+    raw = []
+    for _ in range(chart_w):
+        # Pull back toward the middle so the session has real dips and peaks.
+        walk += (0.5 - walk) * 0.12 + (rng.random() - 0.5) * 0.42
+        walk = max(0.06, min(0.94, walk))
+        raw.append(walk)
+    # Stretch the session to the full height so peaks and troughs both read.
+    lo_v, hi_v = min(raw), max(raw)
+    span_v = (hi_v - lo_v) or 1.0
+    vals = [1 + round((v - lo_v) / span_v * (levels - 1)) for v in raw]
+    offset = max(0, (cols - chart_w) // 2)
+    # Bright top edge, dimmer body: an area chart rather than a solid block.
+    top_style = pal.style(color, bold=True)
+    body_style = pal.style(tuple(int(component * 0.42) for component in color))
+    for level in range(levels, 0, -1):
+        parts = []
+        for v in vals:
+            if v >= level:
+                parts.append((top_style if v == level else body_style) + "█")
+            else:
+                parts.append(" ")
+        lines.append(" " * offset + "".join(parts))
+    lines.append(" " * offset + pal.style(STOCK_BORDER) + "─" * chart_w)
+    lines.append(rule)
+
+    # Five-level book: two tight columns, each with a depth bar.
+    lines.append(" " + pal.style(STOCK_HEAD, bold=True) + t("五档盘口"))
+    gap = 3
+    cell_w = 23
+    book_w = cell_w * 2 + gap
+    book_left = max(2, (cols - book_w) // 2)
+    ask_keys = ("卖五", "卖四", "卖三", "卖二", "卖一")
+    bid_keys = ("买一", "买二", "买三", "买四", "买五")
+    for row in range(5):
+        ask_price = price * (1.0 + (5 - row) * 0.0011)
+        bid_price = price * (1.0 - (row + 1) * 0.0011)
+        ask_depth = 3 + (row * 2 + tick // 7) % 6
+        bid_depth = 3 + (row * 3 + tick // 9) % 6
+        left_cell = (_stock_pad(t(ask_keys[row]), 6)
+                     + pal.style(STOCK_DOWN, bold=True) + format(ask_price, ",.2f") + " "
+                     + pal.style(STOCK_DOWN) + "▇" * ask_depth
+                     + pal.style(STOCK_BORDER) + "▁" * (8 - ask_depth))
+        right_cell = (_stock_pad(t(bid_keys[row]), 6)
+                      + pal.style(STOCK_UP, bold=True) + format(bid_price, ",.2f") + " "
+                      + pal.style(STOCK_UP) + "▇" * bid_depth
+                      + pal.style(STOCK_BORDER) + "▁" * (8 - bid_depth))
+        lines.append(" " * book_left + left_cell + " " * gap + right_cell)
+
+    lines.append(rule)
+    high = base * (1.0 + abs(change) + 0.006)
+    low = base * (1.0 - abs(change) - 0.004)
+    amplitude = (high - low) / base * 100.0
+    row1 = (pal.style(STOCK_MUTED) + t("今日最高") + " "
+            + pal.style(STOCK_TEXT, bold=True) + format(high, ",.2f") + "   "
+            + pal.style(STOCK_MUTED) + t("今日最低") + " "
+            + pal.style(STOCK_TEXT, bold=True) + format(low, ",.2f") + "   "
+            + pal.style(STOCK_MUTED) + t("振幅") + " "
+            + pal.style(STOCK_GOLD, bold=True) + "%.2f%%" % amplitude)
+    row2 = (pal.style(STOCK_MUTED) + t("成交量") + " "
+            + pal.style(STOCK_TEXT, bold=True) + _stock_volume_text(volume) + "   "
+            + pal.style(STOCK_MUTED) + t("换手率") + " "
+            + pal.style(STOCK_TEXT, bold=True) + "%.2f%%" % (volume / 60.0) + "   "
+            + pal.style(STOCK_MUTED) + t("市盈率") + " "
+            + pal.style(STOCK_TEXT, bold=True) + "%.1f" % pe)
+    lines.append(_stock_center(row1, cols))
+    lines.append(_stock_center(row2, cols))
+
+    hint = t("←→ 翻页   ENTER 返回列表   ESC 退出")
+    lines.append("")
+    lines.append(_stock_center(pal.style(STOCK_MUTED) + hint, cols))
+    return _stock_fill(lines, cols, rows)
+
+
+def stock_start(st: State, pal: Palette, reader=None) -> bool:
+    """Open the A-share terminal. Esc backs out; ^C exits the whole program."""
+    if reader is None:
+        return False
+    st.buffer = ""
+    st.cursor = 0
+    st.error = ""
+    st.notice = ""
+    st.help_open = False
+    st.shimmer = 0.0
+    st.moss = False
+    st.nasa = False
+    st.stock = True
+    st.stock_tick = 0
+    st.stock_selected = 0
+    st.stock_page = 0
+    st.stock_detail = False
+    st.stock_backdrop = pal.backdrop
+    pal.backdrop = STOCK_BG
+    sys.stdout.write("\x1b]0;A-SHARE // MARKET TERMINAL\x07")
+    sys.stdout.flush()
+
+    first = True
+    try:
+        while True:
+            cols, rows = term_size()
+            frame = (build_stock_detail_frame(st, pal, cols, rows)
+                     if st.stock_detail else build_stock_frame(st, pal, cols, rows))
+            present(frame, pal, first=first)
+            first = False
+            key = reader.poll(0.16)
+            if key is None:
+                st.stock_tick += 1
+                continue
+            if key == "ctrl+c":
+                raise SystemExit
+            if key == "esc":
+                if st.stock_detail:
+                    st.stock_detail = False
+                else:
+                    return True
+            elif key == "enter":
+                st.stock_detail = not st.stock_detail
+            elif key in ("up", "down", "left", "right"):
+                size = _stock_page_size(rows)
+                pages = max(1, (len(STOCK_UNIVERSE) + size - 1) // size)
+                if key == "up":
+                    st.stock_selected = max(0, st.stock_selected - 1)
+                elif key == "down":
+                    st.stock_selected = min(len(STOCK_UNIVERSE) - 1, st.stock_selected + 1)
+                else:
+                    step = -1 if key == "left" else 1
+                    st.stock_page = (st.stock_page + step) % pages
+                    st.stock_selected = min(len(STOCK_UNIVERSE) - 1, st.stock_page * size)
+                st.stock_page = min(pages - 1, max(0, st.stock_selected // size))
+            st.stock_tick += 1
+    finally:
+        st.stock = False
+        st.stock_detail = False
+        if st.stock_backdrop is not None:
+            pal.backdrop = st.stock_backdrop
+        st.stock_backdrop = None
+        sys.stdout.write("\x1b]0;NEBULA CALC\x07")
+        sys.stdout.flush()
+    return True
+
+
 def curse_line(text: str, pal: Palette, tick: int) -> str:
     """Recolour every visible character with a flickering red shade."""
     if not pal.enabled:
@@ -6359,6 +6902,13 @@ def run_app(color: bool, persist: bool = True) -> int:
                     if st.cursed or size != last_size:
                         last_size = size
                         draw(st, pal)
+                    continue
+                if key == "enter" and is_stock_trigger(st.buffer):
+                    st.buffer = ""
+                    st.cursor = 0
+                    stock_start(st, pal, reader)
+                    last_size = term_size()
+                    draw(st, pal)
                     continue
                 if key == "enter" and is_nasa_trigger(st.buffer):
                     st.buffer = ""

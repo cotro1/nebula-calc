@@ -26,7 +26,9 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-DIST = ROOT / "dist"
+# NEBULA_DIST lets CI or a local build point at a clean directory when the
+# default one holds binaries that are still locked.
+DIST = Path(os.environ.get("NEBULA_DIST") or ROOT / "dist")
 BUILD = ROOT / "build"
 ICON = ROOT / "icon.ico"
 
