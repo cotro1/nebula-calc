@@ -43,9 +43,24 @@ jobs:
             exit 1
           }
 
-      - name: installer script parses
+      - name: installer parses
         if: runner.os == 'Linux'
         run: sh -n install.sh
+
+      - name: installer installs, runs and uninstalls
+        if: runner.os == 'Linux'
+        run: |
+          export HOME="$(mktemp -d)"
+          sh ./install.sh
+          test -f "$HOME/.local/share/nebula-calc/calculator.py"
+          test -x "$HOME/.local/bin/nebula-calc"
+          test -x "$HOME/.local/bin/nebula-calc-en"
+          "$HOME/.local/bin/nebula-calc" --demo > /dev/null
+          "$HOME/.local/bin/nebula-calc-en" --version | grep -q 'NEBULA CALC'
+          "$HOME/.local/bin/nebula-calc-en" "2*(3+4)"
+          sh ./install.sh --uninstall
+          test ! -e "$HOME/.local/share/nebula-calc"
+          test ! -e "$HOME/.local/bin/nebula-calc"
 
   build:
     name: build (${{ matrix.os }})
