@@ -224,12 +224,33 @@ python -m unittest -v
 cui-calculator/
 ├─ calculator.py       # 全部逻辑（含 UI，中英双语）
 ├─ test_calculator.py  # 标准库 unittest 测试
+├─ build_exe.py        # 一键构建中文/英文两个 exe
 ├─ run-calculator.bat  # Windows 启动器（调窗口、开 UTF-8）
 ├─ run-calculator-en.bat # Windows 启动器，英文界面
 ├─ LICENSE             # MIT
 ├─ README.md           # English（仓库首页）
 └─ README.zh.md        # 简体中文
 ```
+
+## Windows 可执行文件
+
+每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带两个单文件程序：
+
+| 文件 | 默认界面 |
+| --- | --- |
+| `NEBULA_CALC.exe` | 中文 |
+| `NEBULA_CALC_EN.exe` | 英文 |
+
+同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对两者都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。
+
+从源码重新构建两个 exe：
+
+```bash
+python -m pip install pyinstaller
+python build_exe.py
+```
+
+产物是 `dist/NEBULA_CALC.exe` 与 `dist/NEBULA_CALC_EN.exe`。英文版只是一个入口 stub，在调用 `main()` 前设置 `NEBULA_LANG=en`，所以 `calculator.py` 仍然是唯一的代码来源。
 
 ## 多语言
 

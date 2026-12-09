@@ -74,6 +74,26 @@ python calculator.py --lang zh           # back to Chinese (default)
 
 Every user-visible string is written once, in Chinese, at its call site and passed through a translation table (`EN_TEXT` in `calculator.py`). That keeps the two languages structurally identical — layout, widths and behaviour can never drift apart — and adding a third language means adding one dictionary.
 
+## Windows executable
+
+Every [release](https://github.com/cotro1/nebula-calc/releases) carries two prebuilt single-file binaries:
+
+| File | Default UI |
+| --- | --- |
+| `NEBULA_CALC.exe` | Chinese |
+| `NEBULA_CALC_EN.exe` | English |
+
+Same program, different default language — `--lang zh` / `--lang en` still overrides either one, and no Python installation is needed. The binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*.
+
+To rebuild both from source:
+
+```bash
+python -m pip install pyinstaller
+python build_exe.py
+```
+
+That writes `dist/NEBULA_CALC.exe` and `dist/NEBULA_CALC_EN.exe`. The English build is only an entry stub that sets `NEBULA_LANG=en` before calling `main()`, so `calculator.py` stays a single source of truth.
+
 ## Keys
 
 | Key | Action |
@@ -227,6 +247,7 @@ Commands inside the terminal:
 cui-calculator/
 ├─ calculator.py        # everything, UI included (zh + en)
 ├─ test_calculator.py   # unittest suite, standard library only
+├─ build_exe.py         # builds both release executables
 ├─ run-calculator.bat   # Windows launcher, Chinese UI
 ├─ run-calculator-en.bat# Windows launcher, English UI
 ├─ LICENSE              # MIT
