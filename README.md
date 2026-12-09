@@ -244,17 +244,44 @@ Type `550w` (any case) and press `Enter`:
 - a fake uplink plays in four acts — access warning (flashing red), boot sequence (typewriter), handshake progress (with the occasional stall), authorisation (flashing green);
 - the title is replaced by a `550W` ASCII banner, the expression box becomes `TERMINAL · MOSS 550W`, and the history panel disappears;
 - the terminal emits MOSS quotes at random, e.g. “Hope is the one thing as precious as diamond.”;
+- without escalation you can simply type at MOSS: once an API key is configured (`ai key ...`), free text goes to any OpenAI-compatible endpoint and the answer appears line by line; with no key you still get the original "insufficient privileges" gag;
 - the state never touches the session file: `^C` and a restart bring back the normal calculator.
 
 Commands inside the terminal:
 
 | Command | Effect |
 | --- | --- |
+| any text | Talk to MOSS (needs an API key first) |
+| `ai` | Show channel status (endpoint, model, masked key, config path) |
+| `ai key <key>` | Save the API key; bare `ai key` opens a masked prompt and accepts `^V` |
+| `ai base <url>` | Set an OpenAI-compatible endpoint (default `https://api.deepseek.com/v1`) |
+| `ai model <name>` | Set the model name (default `deepseek-chat`) |
+| `ai test` | Send one probe to verify the channel |
+| `ai reset` | Erase the stored AI configuration |
 | `sudo` | Request superuser privileges (password: `550w`) |
 | `help` / `?` | Show command help |
 | `clear` / `cls` | Clear the screen |
 | `exit` / `quit` | Leave and return to the calculator |
 | anything else | Run through the local PowerShell once escalated, echoed line by line |
+
+#### The AI channel in ordinary mode
+
+```
+MOSS://550W > ai key sk-xxxxxxxxxxxxxxxx
+[SYS] API key saved · sk-xx****xxxx
+[SYS] channel ready · just type a question to talk to MOSS
+MOSS://550W > what is 100000 at 15% for 3 years
+[SYS] MOSS is reasoning...
+MOSS > Compounded: 100000 × (1 + 0.15)³ ≈ 152087.5, so about 52087.5 in interest.
+```
+
+- Requests run on a background thread, so the UI never freezes; answers are revealed row by row and `^C` always works.
+- Any OpenAI-compatible service works — DeepSeek, Moonshot, Zhipu, Qwen, OpenAI, or a local Ollama / vLLM. Change `ai base` and `ai model`.
+- **Precedence**: `NEBULA_AI_KEY` / `NEBULA_AI_BASE` / `NEBULA_AI_MODEL` > config file > built-in defaults.
+- The key lives in `~/.nebula-calc/ai.json` (mode `600` on POSIX). It is **never** written to the session file and never enters git; set `NEBULA_AI_CONFIG` to relocate it.
+- The terminal only ever prints a mask such as `sk-ab****cdef`, and the key is not part of the message history sent to the endpoint.
+- Context keeps the last four turns so long chats stay cheap; `ai reset` clears both the key and the history.
+- Without a key, free text still hits the original easter egg: `[DENY] insufficient privileges · type sudo and pass verification`.
 
 - A wrong password prints `ACCESS DENIED / IP ADDRESS LOGGED / ADDED TO ANOMALY BLACKLIST` in red, holds for about three seconds, kicks you back to the calculator and locks the 550W link for the rest of the process (memory only — a restart clears it).
 - ⚠️ **Security note**: once escalated, the terminal really executes your input with the local PowerShell — it is a local shell. Run it only on your own machine and never hand it to someone you do not trust.
@@ -299,7 +326,7 @@ Type `stock` (also `a股` / `股市`, any case) and press `Enter`:
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
 - **NASA is memory-only too**: the access gate, access code, LEO pass, orbit viewport and telemetry never enter the session file; the password flow, grant animation, visual dashboard and English rendering are covered by tests.
 - **The A-share terminal is a pure renderer**: the same state and tick always produce the same frame, quotes are simulated in memory, and nothing touches the network or the session file.
-- **Test coverage**: 97 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, both languages and many terminal sizes — run on both Linux and Windows in CI.
+- **Test coverage**: 119 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages and many terminal sizes — run on both Linux and Windows in CI.
 
 ## Files
 
@@ -322,6 +349,14 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.12
+
+- The 550W terminal in ordinary (unescalated) mode now doubles as an AI channel: with an API key configured, plain text is a question for MOSS, answers appear line by line, requests run on a background thread and the UI stays responsive. Without a key the original "insufficient privileges" reaction is unchanged.
+- New `ai` command family: `ai` reports status, `ai key` stores a key (masked prompt, accepts `^V`), `ai base` / `ai model` switch endpoint and model, `ai test` probes the channel, `ai reset` wipes it.
+- Works with any OpenAI-compatible endpoint (DeepSeek, Moonshot, Zhipu, OpenAI, local Ollama); defaults to `https://api.deepseek.com/v1` + `deepseek-chat`. `NEBULA_AI_KEY`, `NEBULA_AI_BASE` and `NEBULA_AI_MODEL` override the config file.
+- The key is stored in `~/.nebula-calc/ai.json` (mode `600` on POSIX), only ever printed masked, and never written to the session file or the message history.
+- Both language builds stay in sync; 22 new tests (119 in total) cover config precedence, masking, request shape, HTTP/transport failures, row-by-row reveal, the busy animation and frame-width fitting.
 
 ### 1.11
 

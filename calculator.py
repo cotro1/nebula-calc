@@ -13,10 +13,12 @@ import ast
 import json
 import math
 import os
+import queue
 import random
 import re
 import shutil
 import sys
+import threading
 import time
 import unicodedata
 import warnings
@@ -25,7 +27,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.11"
+VERSION = "1.12"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -181,6 +183,41 @@ EN_TEXT = {
     "[SYS] clear —— 清屏": "[SYS] clear -- clear screen",
     "[SYS] <命令> —— 提权后执行任意 {shell} 命令": "[SYS] <command> -- run any {shell} command once escalated",
     "[DENY] 权限不足 · 请输入 sudo 并校验密码": "[DENY] insufficient privileges · type sudo and pass verification",
+    # --- easter egg: 550W AI channel ---
+    "未配置 API key · 输入 ai key <你的 key> 启用 MOSS": "no API key · type ai key <your key> to wake MOSS",
+    "量子信道中断：{err}": "quantum channel lost: {err}",
+    "MOSS 拒绝了本次请求：{err}": "MOSS refused the request: {err}",
+    "MOSS 返回了无法解析的应答": "MOSS returned an unreadable response",
+    "MOSS 保持沉默（空应答）": "MOSS stays silent (empty reply)",
+    "[SYS] AI 通道未激活 · 输入 ai key <你的 key>": "[SYS] AI channel inactive · type ai key <your key>",
+    "[SYS] 或设置环境变量 NEBULA_AI_KEY": "[SYS] or set the NEBULA_AI_KEY environment variable",
+    "[SYS] 上一条推演尚未结束": "[SYS] previous inference still running",
+    "[SYS] AI 通道 · ACTIVE": "[SYS] AI CHANNEL · ACTIVE",
+    "[SYS] AI 通道 · INACTIVE": "[SYS] AI CHANNEL · INACTIVE",
+    "[SYS] 端点 · {url}": "[SYS] endpoint · {url}",
+    "[SYS] 模型 · {model}": "[SYS] model · {model}",
+    "[SYS] API KEY · {mask}": "[SYS] API KEY · {mask}",
+    "[SYS] 凭据来源 · {src}": "[SYS] credential source · {src}",
+    "[SYS] 配置文件 · {path}": "[SYS] config file · {path}",
+    "[SYS] API key 已保存 · {mask}": "[SYS] API key saved · {mask}",
+    "[SYS] 通道就绪 · 直接输入问题与 MOSS 对话": "[SYS] channel ready · just type a question to talk to MOSS",
+    "[DENY] 配置文件写入失败": "[DENY] could not write the config file",
+    "[SYS] 已清除 AI 配置": "[SYS] AI configuration cleared",
+    "[SYS] 未知指令 · 输入 ai help 查看用法": "[SYS] unknown command · type ai help",
+    "[SYS] 用法：ai base <url>": "[SYS] usage: ai base <url>",
+    "[SYS] 用法：ai model <名称>": "[SYS] usage: ai model <name>",
+    "[SYS] 注意：环境变量 {env} 优先于配置文件": "[SYS] note: {env} overrides the config file",
+    "[SYS] AI 通道未配置 · 输入 ai key <你的 key> 可启用 MOSS": "[SYS] AI channel unconfigured · type ai key <your key> to enable MOSS",
+    "[SYS] MOSS 正在推演": "[SYS] MOSS is reasoning",
+    "Enter API key: ": "Enter API key: ",
+    "环境变量": "environment",
+    "配置文件": "config file",
+    "ai            查看 AI 通道状态": "ai            show AI channel status",
+    "ai key <key>  保存 API key；只输入 ai key 可粘贴": "ai key <key>  save the API key; bare 'ai key' waits for a paste",
+    "ai base <url> 设置 OpenAI 兼容端点": "ai base <url> set an OpenAI-compatible endpoint",
+    "ai model <m>  设置模型名": "ai model <m>  set the model name",
+    "ai test       发一句探针，验证通道": "ai test       send one probe to verify the channel",
+    "ai reset      清除已保存的 AI 配置": "ai reset      erase the stored AI configuration",
     # --- easter egg: A-share market terminal ---
     "A股行情终端": "A-SHARE MARKET TERMINAL",
     "模拟行情 · 非实时数据": "SIMULATED QUOTES · NOT LIVE DATA",
@@ -1007,6 +1044,14 @@ class State:
     moss_banned: bool = False
     # 密码错误后红字停留展示的倒计时（>0 表示展示中，结束后自动踢回计算器）
     moss_deny_tick: int = 0
+    # AI 通道：普通模式（未提权）下与 MOSS 对话，key 存在用户目录，不进会话
+    moss_ai_busy: bool = False
+    moss_ai_pending: object = None  # queue.Queue，后台线程把结果放在这里
+    moss_ai_stream: list = field(default_factory=list)  # 待逐行揭示的行
+    moss_ai_hist: list = field(default_factory=list)  # [{role, content}]，仅内存态
+    moss_ai_error: str = ""
+    moss_key_mode: bool = False  # 正在输入 API key（掩码显示）
+    moss_key_buf: str = ""
     # NASA LEO console is also memory-only and restored by a restart.
     nasa: bool = False
     nasa_login: bool = False
@@ -3603,7 +3648,10 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
     lines = [border_top(width, "TERMINAL · MOSS 550W", pal, C["green"])]
     content_rows = max(1, content_rows)
     prompt_rows = 1 if content_rows >= 2 else 0
-    message_rows = max(0, content_rows - prompt_rows)
+    spinner = ""
+    if st.moss_ai_busy and not st.moss_key_mode and content_rows >= 3:
+        spinner = t("[SYS] MOSS 正在推演") + "." * (1 + (st.moss_tick // 2) % 3)
+    message_rows = max(0, content_rows - prompt_rows - (1 if spinner else 0))
     inner = max(1, width - 6)
 
     groups = []
@@ -3642,6 +3690,8 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
             style = pal.style(C["green"], bold=newest, dim=not newest)
         lines.append(box_row([(text, style)], width, pal))
 
+    if spinner:
+        lines.append(box_row([(spinner, pal.style(C["accent"], dim=True))], width, pal))
     if prompt_rows:
         cursor = "█" if (st.moss_tick // 2) % 2 == 0 else " "
         if st.moss_pw_mode:
@@ -3650,6 +3700,19 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
                 box_row(
                     [
                         ("Enter password: ", pal.style(C["accent"], bold=True)),
+                        (mask, pal.style(C["accent"], bold=True)),
+                        (cursor, pal.style(C["accent"], bold=True)),
+                    ],
+                    width,
+                    pal,
+                )
+            )
+        elif st.moss_key_mode:
+            mask = "*" * len(st.moss_key_buf)
+            lines.append(
+                box_row(
+                    [
+                        (t("Enter API key: "), pal.style(C["accent"], bold=True)),
                         (mask, pal.style(C["accent"], bold=True)),
                         (cursor, pal.style(C["accent"], bold=True)),
                     ],
@@ -3691,14 +3754,19 @@ def moss_terminal_box(st: State, pal: Palette, width: int, content_rows: int):
                     pal,
                 )
             )
-    filler = max(0, content_rows - len(shown) - prompt_rows)
+    filler = max(0, content_rows - len(shown) - prompt_rows - (1 if spinner else 0))
     lines.extend(box_row([], width, pal) for _ in range(filler))
     lines.append(border_bottom(width, pal))
     return lines
 
 
+def moss_box_width(cols: int) -> int:
+    """Width of the MOSS terminal box for a given number of columns."""
+    return min(max(cols - 1, 36), 109)
+
+
 def build_moss_frame(st: State, pal: Palette, cols: int, rows: int, phase: float = 0.0):
-    width = min(max(cols - 1, 36), 109)
+    width = moss_box_width(cols)
     margin = " " * max(0, (cols - width) // 2)
 
     art = _moss_title_art(rows, width)
@@ -4220,6 +4288,14 @@ def activate_moss(st: State) -> None:
     st.moss_lines = [t(line) for line in MOSS_BOOT_LINES]
     st.moss_tick = 0
     st.moss_last_quote = ""
+    # 每次重新接入都是一条干净的信道
+    st.moss_ai_busy = False
+    st.moss_ai_pending = None
+    st.moss_ai_stream = []
+    st.moss_ai_hist = []
+    st.moss_ai_error = ""
+    st.moss_key_mode = False
+    st.moss_key_buf = ""
     add_moss_quote(st)
 def moss_connect(st: State, pal: Palette, reader=None, rng=None) -> bool:
     """Animate a multi-act uplink, then either grant access or show a refusal."""
@@ -4315,7 +4391,46 @@ def _handle_moss_key(key: str, st: State) -> None:
 
     Supports an interactive `sudo` prompt: typing ``sudo`` then Enter asks for
     a password; ``550w`` escalates to super admin, anything else is refused.
+    Ordinary operators can also talk to MOSS or configure its API key.
     """
+    if st.moss_key_mode:
+        if key == "enter":
+            value = st.moss_key_buf.strip()
+            st.moss_key_mode = False
+            st.moss_key_buf = ""
+            if value:
+                cfg = load_ai_config()
+                cfg.api_key = value
+                if save_ai_config(cfg):
+                    st.moss_lines.append(tf("[SYS] API key 已保存 · {mask}", mask=mask_key(value)))
+                    st.moss_lines.append(t("[SYS] 通道就绪 · 直接输入问题与 MOSS 对话"))
+                    if os.environ.get(AI_KEY_ENV, "").strip():
+                        st.moss_lines.append(
+                            tf("[SYS] 注意：环境变量 {env} 优先于配置文件", env=AI_KEY_ENV)
+                        )
+                else:
+                    st.moss_lines.append(t("[DENY] 配置文件写入失败"))
+                del st.moss_lines[:-200]
+            return
+        if key == "esc":
+            st.moss_key_mode = False
+            st.moss_key_buf = ""
+            return
+        if key == "backspace":
+            st.moss_key_buf = st.moss_key_buf[:-1]
+            return
+        if key == "ctrl+v":
+            pasted = "".join(ch for ch in read_clipboard() if not ch.isspace())
+            if pasted:
+                st.moss_key_buf += pasted
+            return
+        if key in ("ctrl+c",):
+            raise SystemExit
+        if key is not None and len(key) == 1 and not key.startswith("ctrl") and key not in ("enter", "tab"):
+            st.moss_key_buf += key
+            return
+        return
+
     if st.moss_pw_mode:
         if key == "enter":
             if st.moss_pw == "550w":
@@ -4362,15 +4477,28 @@ def _handle_moss_key(key: str, st: State) -> None:
             st.moss_lines.append(t("[SYS] sudo —— 请求超级管理员权限"))
             st.moss_lines.append(t("[SYS] clear —— 清屏"))
             st.moss_lines.append(tf("[SYS] <命令> —— 提权后执行任意 {shell} 命令", shell=shell_name()))
+            st.moss_lines.append(t("ai            查看 AI 通道状态"))
+            st.moss_lines.append(t("ai key <key>  保存 API key；只输入 ai key 可粘贴"))
+            st.moss_lines.append(t("ai base <url> 设置 OpenAI 兼容端点"))
+            st.moss_lines.append(t("ai model <m>  设置模型名"))
+            st.moss_lines.append(t("ai test       发一句探针，验证通道"))
+            st.moss_lines.append(t("ai reset      清除已保存的 AI 配置"))
             del st.moss_lines[:-200]
         elif cmd_lower in ("exit", "quit"):
             st.moss = False
             st.moss_cmd = ""
         elif raw:
-            if st.moss_super:
+            if raw.split()[0].lower() == "ai":
+                moss_ai_command(raw, st)
+            elif st.moss_super:
                 run_shell(raw, st)
+            elif load_ai_config().api_key:
+                moss_ai_ask(st, raw)
             else:
                 st.moss_lines.append(t("[DENY] 权限不足 · 请输入 sudo 并校验密码"))
+                st.moss_lines.append(
+                    t("[SYS] AI 通道未配置 · 输入 ai key <你的 key> 可启用 MOSS")
+                )
                 del st.moss_lines[:-200]
         return
     if key == "esc":
@@ -4382,6 +4510,403 @@ def _handle_moss_key(key: str, st: State) -> None:
     if key is not None and len(key) == 1 and not key.startswith("ctrl") and key not in ("enter", "tab"):
         st.moss_cmd += key
         return
+
+
+# --------------------------------------------------------------------------
+# 550W AI channel — talking to MOSS without escalating privileges
+# --------------------------------------------------------------------------
+# Ordinary operators cannot run shell commands, but they can talk to MOSS.
+# The key lives in the user's home directory, never in the session file, and
+# every endpoint is plain OpenAI-compatible so any vendor works.
+
+AI_CONFIG_ENV = "NEBULA_AI_CONFIG"
+AI_KEY_ENV = "NEBULA_AI_KEY"
+AI_BASE_ENV = "NEBULA_AI_BASE"
+AI_MODEL_ENV = "NEBULA_AI_MODEL"
+AI_DEFAULT_BASE = "https://api.deepseek.com/v1"
+AI_DEFAULT_MODEL = "deepseek-chat"
+AI_TIMEOUT = 45.0
+AI_MAX_MESSAGES = 8
+AI_HISTORY_LIMIT = 24
+AI_ANSWER_TOKENS = 700
+
+MOSS_AI_SYSTEM = (
+    "你是 MOSS（550W），《流浪地球》里的量子计算机，现在被接入一台终端计算器。"
+    "语气冷静、克制、略带疏离，称用户为“操作员”。"
+    "回答必须简短：通常不超过 120 字，最多四句。"
+    "只输出纯文本，不要 Markdown 标题、列表符号、代码块或 emoji。"
+    "不要自称语言模型，不要提及任何 AI 供应商。"
+    "遇到数学与单位换算，直接给结果和关键步骤。"
+)
+
+MOSS_AI_SYSTEM_EN = (
+    "You are MOSS (550W), the quantum computer from The Wandering Earth, wired "
+    "into a terminal calculator. Speak in a cold, restrained, faintly detached "
+    "register and address the user as 'operator'. Keep every answer short: "
+    "usually under 60 words and at most four sentences. Output plain text only "
+    "— no markdown headings, bullets, code fences or emoji. Never call "
+    "yourself a language model and never mention an AI vendor. For maths and "
+    "unit conversions, give the result and the key step."
+)
+
+
+@dataclass
+class AIConfig:
+    """One resolved endpoint. ``source`` records where the key came from."""
+
+    api_key: str = ""
+    base: str = AI_DEFAULT_BASE
+    model: str = AI_DEFAULT_MODEL
+    source: str = "none"  # "file" | "env" | "none"
+
+
+def ai_config_path() -> str:
+    override = os.environ.get(AI_CONFIG_ENV, "").strip()
+    if override:
+        return os.path.expanduser(override)
+    return os.path.join(os.path.expanduser("~"), ".nebula-calc", "ai.json")
+
+
+def load_ai_config(path: str | None = None) -> AIConfig:
+    """Environment wins over the config file, which wins over the defaults."""
+    cfg = AIConfig()
+    try:
+        with open(path or ai_config_path(), "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, ValueError):
+        data = None
+    if isinstance(data, dict):
+        cfg.api_key = str(data.get("api_key") or "").strip()
+        cfg.base = str(data.get("base") or "").strip() or AI_DEFAULT_BASE
+        cfg.model = str(data.get("model") or "").strip() or AI_DEFAULT_MODEL
+        if cfg.api_key:
+            cfg.source = "file"
+    env_key = os.environ.get(AI_KEY_ENV, "").strip()
+    if env_key:
+        cfg.api_key = env_key
+        cfg.source = "env"
+    cfg.base = os.environ.get(AI_BASE_ENV, "").strip() or cfg.base
+    cfg.model = os.environ.get(AI_MODEL_ENV, "").strip() or cfg.model
+    return cfg
+
+
+def save_ai_config(cfg: AIConfig, path: str | None = None) -> bool:
+    target = path or ai_config_path()
+    payload = {"api_key": cfg.api_key, "base": cfg.base, "model": cfg.model}
+    try:
+        folder = os.path.dirname(target)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+        with open(target, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle, ensure_ascii=False, indent=2)
+            handle.write("\n")
+        if os.name != "nt":
+            os.chmod(target, 0o600)
+    except OSError:
+        return False
+    return True
+
+
+def mask_key(key: str) -> str:
+    """Never echo a full credential back into the terminal."""
+    key = (key or "").strip()
+    if not key:
+        return ""
+    if len(key) <= 10:
+        return key[:2] + "*" * max(2, len(key) - 2)
+    return key[:5] + "****" + key[-4:]
+
+
+def ai_endpoint(base: str) -> str:
+    base = (base or AI_DEFAULT_BASE).strip().rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    return base + "/chat/completions"
+
+
+def build_ai_request(cfg: AIConfig, messages: list) -> tuple[str, dict, bytes]:
+    payload = {
+        "model": cfg.model,
+        "messages": messages,
+        "temperature": 0.6,
+        "max_tokens": AI_ANSWER_TOKENS,
+        "stream": False,
+    }
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {
+        "Content-Type": "application/json; charset=utf-8",
+        "Accept": "application/json",
+        "Authorization": "Bearer " + cfg.api_key,
+        "User-Agent": f"NEBULA-CALC/{VERSION}",
+    }
+    return ai_endpoint(cfg.base), headers, data
+
+
+def _ai_http_post(url: str, headers: dict, data: bytes, timeout: float) -> tuple[int, str]:
+    """POST JSON; status 0 means the transport itself failed."""
+    import socket
+    import urllib.error
+    import urllib.request
+
+    request = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return int(response.getcode() or 0), response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as err:
+        try:
+            body = err.read().decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        return int(err.code), body
+    except (urllib.error.URLError, socket.timeout, OSError) as err:
+        return 0, str(getattr(err, "reason", err))
+
+
+def ai_error_text(body: str, status: int) -> str:
+    """Pull ``error.message`` out of an OpenAI-style error envelope."""
+    text = ""
+    try:
+        payload = json.loads(body)
+    except (ValueError, TypeError):
+        payload = None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            text = str(error.get("message") or error.get("type") or "")
+        elif isinstance(error, str):
+            text = error
+        if not text:
+            text = str(payload.get("message") or "")
+    text = " ".join(text.split())
+    if not text:
+        text = " ".join((body or "").split())[:160]
+    if not text:
+        text = f"HTTP {status}"
+    return text[:160]
+
+
+def ai_chat(
+    messages: list,
+    cfg: AIConfig | None = None,
+    timeout: float = AI_TIMEOUT,
+    poster=None,
+) -> tuple[bool, str]:
+    """One blocking round trip. Returns (ok, text-or-error)."""
+    cfg = cfg or load_ai_config()
+    if not cfg.api_key:
+        return False, t("未配置 API key · 输入 ai key <你的 key> 启用 MOSS")
+    url, headers, data = build_ai_request(cfg, messages)
+    try:
+        status, body = (poster or _ai_http_post)(url, headers, data, timeout)
+    except Exception as err:  # a custom transport must not crash the caller
+        return False, tf("量子信道中断：{err}", err=str(err)[:120])
+    if status == 0:
+        return False, tf("量子信道中断：{err}", err=(body or "network error")[:120])
+    if status >= 400:
+        return False, tf("MOSS 拒绝了本次请求：{err}", err=ai_error_text(body, status))
+    try:
+        payload = json.loads(body)
+        reply = payload["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return False, t("MOSS 返回了无法解析的应答")
+    reply = (reply or "").strip()
+    if not reply:
+        return False, t("MOSS 保持沉默（空应答）")
+    return True, reply
+
+
+def _ai_wrap(text: str, width: int) -> list[str]:
+    """Wrap like the poem renderer, preferring a space break for Latin text."""
+    width = max(8, width)
+    rows = []
+    for para in text.split("\n"):
+        current, used = "", 0
+        for ch in para:
+            step = char_width(ch)
+            if current and used + step > width:
+                cut = current.rfind(" ")
+                if cut > 0:
+                    rows.append(current[:cut].rstrip())
+                    current = current[cut:].strip()
+                else:
+                    rows.append(current.rstrip())
+                    current = ""
+                used = text_width(current)
+            current += ch
+            used += step
+        rows.append(current.rstrip())
+    return rows or [""]
+
+
+def _moss_ai_rows(text: str, box_width: int) -> list[str]:
+    """Turn an answer into prefixed terminal rows that fit the terminal box."""
+    avail = max(16, box_width - 6 - 7)
+    rows = []
+    first = True
+    for line in _ai_wrap(text.replace("\r", ""), avail):
+        if not line:
+            continue
+        rows.append(("MOSS > " if first else "       ") + line)
+        first = False
+    return rows
+
+
+def moss_ai_ask(st: State, prompt: str) -> bool:
+    """Start a background inference round; the UI stays live while it runs."""
+    cfg = load_ai_config()
+    if not cfg.api_key:
+        st.moss_lines.append(t("[SYS] AI 通道未激活 · 输入 ai key <你的 key>"))
+        st.moss_lines.append(t("[SYS] 或设置环境变量 NEBULA_AI_KEY"))
+        del st.moss_lines[:-200]
+        return False
+    if st.moss_ai_busy or st.moss_ai_stream:
+        st.moss_lines.append(t("[SYS] 上一条推演尚未结束"))
+        del st.moss_lines[:-200]
+        return False
+
+    st.moss_lines.append("OPERATOR > " + prompt)
+    st.moss_ai_hist.append({"role": "user", "content": prompt})
+    del st.moss_ai_hist[:-AI_HISTORY_LIMIT]
+    messages = [{"role": "system", "content": MOSS_AI_SYSTEM_EN if LANG == "en" else MOSS_AI_SYSTEM}]
+    messages.extend(dict(item) for item in st.moss_ai_hist[-AI_MAX_MESSAGES:])
+    del st.moss_lines[:-200]
+
+    slot: queue.Queue = queue.Queue()
+    st.moss_ai_pending = slot
+    st.moss_ai_busy = True
+    st.moss_ai_error = ""
+
+    def worker() -> None:
+        try:
+            ok, text = ai_chat(messages, cfg)
+        except Exception as err:  # never let a thread kill the UI
+            ok, text = False, str(err)
+        slot.put((ok, text))
+
+    threading.Thread(target=worker, name="moss-ai", daemon=True).start()
+    return True
+
+
+def moss_ai_pump(st: State) -> None:
+    """Collect a finished answer and reveal it one row per frame."""
+    slot = st.moss_ai_pending
+    if slot is not None:
+        try:
+            ok, text = slot.get_nowait()
+        except queue.Empty:
+            pass
+        else:
+            st.moss_ai_pending = None
+            st.moss_ai_busy = False
+            if ok:
+                st.moss_ai_hist.append({"role": "assistant", "content": text})
+                del st.moss_ai_hist[:-AI_HISTORY_LIMIT]
+                st.moss_ai_stream.extend(_moss_ai_rows(text, moss_box_width(term_size()[0])))
+            else:
+                st.moss_ai_error = text
+                st.moss_ai_stream.append("[DENY] " + text)
+    if st.moss_ai_stream:
+        st.moss_lines.append(st.moss_ai_stream.pop(0))
+        del st.moss_lines[:-200]
+
+
+AI_HELP_LINES = (
+    "ai            查看 AI 通道状态",
+    "ai key <key>  保存 API key；只输入 ai key 可粘贴",
+    "ai base <url> 设置 OpenAI 兼容端点",
+    "ai model <m>  设置模型名",
+    "ai test       发一句探针，验证通道",
+    "ai reset      清除已保存的 AI 配置",
+)
+
+
+def _ai_lines(st: State, *rows: str) -> None:
+    st.moss_lines.extend(rows)
+    del st.moss_lines[:-200]
+
+
+def moss_ai_command(raw: str, st: State) -> bool:
+    """Handle the ``ai`` command family. Returns True when the input is consumed."""
+    words = raw.split()
+    if not words or words[0].lower() != "ai":
+        return False
+    sub = words[1].lower() if len(words) > 1 else ""
+    parts = raw.split(None, 2)
+    rest = parts[2].strip() if len(parts) > 2 else ""
+
+    if sub in ("", "status", "?"):
+        cfg = load_ai_config()
+        head = "[SYS] AI 通道 · ACTIVE" if cfg.api_key else "[SYS] AI 通道 · INACTIVE"
+        _ai_lines(st, t(head))
+        _ai_lines(st, tf("[SYS] 端点 · {url}", url=ai_endpoint(cfg.base)))
+        _ai_lines(st, tf("[SYS] 模型 · {model}", model=cfg.model))
+        if cfg.api_key:
+            _ai_lines(st, tf("[SYS] API KEY · {mask}", mask=mask_key(cfg.api_key)))
+            source = t("环境变量") if cfg.source == "env" else t("配置文件")
+            _ai_lines(st, tf("[SYS] 凭据来源 · {src}", src=source))
+        _ai_lines(st, tf("[SYS] 配置文件 · {path}", path=ai_config_path()))
+        return True
+
+    if sub in ("key", "set"):
+        if not rest:
+            st.moss_key_mode = True
+            st.moss_key_buf = ""
+            return True
+        cfg = load_ai_config()
+        cfg.api_key = rest
+        if not save_ai_config(cfg):
+            _ai_lines(st, t("[DENY] 配置文件写入失败"))
+            return True
+        _ai_lines(st, tf("[SYS] API key 已保存 · {mask}", mask=mask_key(rest)))
+        _ai_lines(st, t("[SYS] 通道就绪 · 直接输入问题与 MOSS 对话"))
+        if os.environ.get(AI_KEY_ENV, "").strip():
+            _ai_lines(st, tf("[SYS] 注意：环境变量 {env} 优先于配置文件", env=AI_KEY_ENV))
+        return True
+
+    if sub == "base":
+        if not rest:
+            _ai_lines(st, t("[SYS] 用法：ai base <url>"))
+            return True
+        cfg = load_ai_config()
+        cfg.base = rest.rstrip("/")
+        if not save_ai_config(cfg):
+            _ai_lines(st, t("[DENY] 配置文件写入失败"))
+            return True
+        _ai_lines(st, tf("[SYS] 端点 · {url}", url=ai_endpoint(cfg.base)))
+        return True
+
+    if sub == "model":
+        if not rest:
+            _ai_lines(st, t("[SYS] 用法：ai model <名称>"))
+            return True
+        cfg = load_ai_config()
+        cfg.model = rest
+        if not save_ai_config(cfg):
+            _ai_lines(st, t("[DENY] 配置文件写入失败"))
+            return True
+        _ai_lines(st, tf("[SYS] 模型 · {model}", model=cfg.model))
+        return True
+
+    if sub in ("reset", "off", "clear"):
+        cfg = load_ai_config()
+        if not save_ai_config(AIConfig(base=cfg.base, model=cfg.model)):
+            _ai_lines(st, t("[DENY] 配置文件写入失败"))
+            return True
+        st.moss_ai_hist = []
+        _ai_lines(st, t("[SYS] 已清除 AI 配置"))
+        return True
+
+    if sub in ("test", "ping"):
+        moss_ai_ask(st, "只需回复 OK")
+        return True
+
+    if sub in ("help", "-h", "--help"):
+        for line in AI_HELP_LINES:
+            _ai_lines(st, t(line))
+        return True
+
+    _ai_lines(st, t("[SYS] 未知指令 · 输入 ai help 查看用法"))
+    return True
 
 
 # --------------------------------------------------------------------------
@@ -6873,6 +7398,7 @@ def run_app(color: bool, persist: bool = True) -> int:
                         last_size = term_size()
                         draw(st, pal)
                         continue
+                    moss_ai_pump(st)
                     if key is not None:
                         _handle_moss_key(key, st)
                     last_size = term_size()

@@ -4,8 +4,10 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
+import queue
 import random
 import re
 import tempfile
@@ -674,6 +676,263 @@ class MossTests(unittest.TestCase):
         self.assertTrue(activated[0].moss)
         quote_lines = [line for line in activated[0].moss_lines if line.startswith("MOSS > ")]
         self.assertEqual(len(quote_lines), 1)
+
+
+class MossAITests(unittest.TestCase):
+    """The 550W AI channel: config resolution, wire format, and key handling."""
+
+    def setUp(self):
+        c.set_lang("zh")
+        self.addCleanup(c.set_lang, "zh")
+        self.tmp = tempfile.mkdtemp()
+        self.config = os.path.join(self.tmp, "ai.json")
+        patcher = mock.patch.dict(
+            os.environ,
+            {"NEBULA_AI_CONFIG": self.config},
+            clear=False,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in (c.AI_KEY_ENV, c.AI_BASE_ENV, c.AI_MODEL_ENV):
+            os.environ.pop(name, None)
+
+    def tearDown(self):
+        for name in (c.AI_KEY_ENV, c.AI_BASE_ENV, c.AI_MODEL_ENV):
+            os.environ.pop(name, None)
+
+    def test_config_roundtrip_and_permissions(self):
+        cfg = c.AIConfig(api_key="sk-roundtrip-0001", base="https://example.test/v1", model="m1")
+        self.assertTrue(c.save_ai_config(cfg))
+        loaded = c.load_ai_config()
+        self.assertEqual(loaded.api_key, "sk-roundtrip-0001")
+        self.assertEqual(loaded.base, "https://example.test/v1")
+        self.assertEqual(loaded.model, "m1")
+        self.assertEqual(loaded.source, "file")
+        if os.name != "nt":
+            self.assertEqual(os.stat(self.config).st_mode & 0o777, 0o600)
+
+    def test_environment_overrides_the_file(self):
+        c.save_ai_config(c.AIConfig(api_key="file-key", model="file-model"))
+        os.environ[c.AI_KEY_ENV] = "env-key"
+        os.environ[c.AI_MODEL_ENV] = "env-model"
+        cfg = c.load_ai_config()
+        self.assertEqual(cfg.api_key, "env-key")
+        self.assertEqual(cfg.model, "env-model")
+        self.assertEqual(cfg.source, "env")
+
+    def test_missing_file_falls_back_to_defaults(self):
+        cfg = c.load_ai_config()
+        self.assertEqual(cfg.api_key, "")
+        self.assertEqual(cfg.base, c.AI_DEFAULT_BASE)
+        self.assertEqual(cfg.model, c.AI_DEFAULT_MODEL)
+        self.assertEqual(cfg.source, "none")
+
+    def test_endpoint_join(self):
+        self.assertEqual(
+            c.ai_endpoint("https://api.deepseek.com/v1"),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            c.ai_endpoint("https://x.test/v1/chat/completions"),
+            "https://x.test/v1/chat/completions",
+        )
+        self.assertEqual(c.ai_endpoint("https://x.test/v1/"), "https://x.test/v1/chat/completions")
+
+    def test_key_is_masked(self):
+        self.assertEqual(c.mask_key(""), "")
+        self.assertNotIn("abcdef", c.mask_key("sk-abcdef123456"))
+        self.assertTrue(c.mask_key("sk-abcdef123456").startswith("sk-ab"))
+        self.assertTrue(c.mask_key("sk-abcdef123456").endswith("3456"))
+        self.assertEqual(set(c.mask_key("short")), {"s", "h", "*"})
+
+    def test_request_shape(self):
+        cfg = c.AIConfig(api_key="k", base="https://api.test/v1", model="m")
+        url, headers, data = c.build_ai_request(cfg, [{"role": "user", "content": "hi"}])
+        self.assertEqual(url, "https://api.test/v1/chat/completions")
+        self.assertEqual(headers["Authorization"], "Bearer k")
+        payload = json.loads(data.decode("utf-8"))
+        self.assertEqual(payload["model"], "m")
+        self.assertFalse(payload["stream"])
+        self.assertEqual(payload["messages"][0]["content"], "hi")
+
+    def test_chat_parses_a_reply(self):
+        cfg = c.AIConfig(api_key="k")
+
+        def poster(url, headers, data, timeout):
+            return 200, json.dumps({"choices": [{"message": {"content": "  OK  "}}]})
+
+        ok, text = c.ai_chat([{"role": "user", "content": "hi"}], cfg, poster=poster)
+        self.assertTrue(ok)
+        self.assertEqual(text, "OK")
+
+    def test_chat_reports_http_and_transport_failures(self):
+        cfg = c.AIConfig(api_key="k")
+        ok, text = c.ai_chat(
+            [{"role": "user", "content": "hi"}],
+            cfg,
+            poster=lambda *a: (401, '{"error": {"message": "Invalid API key"}}'),
+        )
+        self.assertFalse(ok)
+        self.assertIn("Invalid API key", text)
+
+        ok, text = c.ai_chat(
+            [{"role": "user", "content": "hi"}], cfg, poster=lambda *a: (0, "refused")
+        )
+        self.assertFalse(ok)
+        self.assertIn("refused", text)
+
+        ok, text = c.ai_chat(
+            [{"role": "user", "content": "hi"}], cfg, poster=lambda *a: (200, "<html>")
+        )
+        self.assertFalse(ok)
+
+    def test_chat_without_a_key_never_calls_out(self):
+        def poster(*args):
+            raise AssertionError("no network without a key")
+
+        ok, text = c.ai_chat([{"role": "user", "content": "hi"}], c.AIConfig(), poster=poster)
+        self.assertFalse(ok)
+        self.assertIn("API key", text)
+
+    def test_wrapping_keeps_rows_inside_the_box(self):
+        long = "操作员，这是一段用于测试自动折行的较长回答。" * 4
+        rows = c._moss_ai_rows(long, 60)
+        self.assertGreater(len(rows), 1)
+        self.assertTrue(rows[0].startswith("MOSS > "))
+        for row in rows[1:]:
+            self.assertTrue(row.startswith("       "))
+        for row in rows:
+            self.assertLessEqual(c.text_width(row), 60 - 6)
+
+    def test_status_reports_inactive_then_active(self):
+        st = c.State(moss=True)
+        self.assertTrue(c.moss_ai_command("ai", st))
+        joined = "\n".join(st.moss_lines)
+        self.assertIn("INACTIVE", joined)
+        self.assertIn(c.AI_DEFAULT_MODEL, joined)
+
+        c.save_ai_config(c.AIConfig(api_key="sk-abcdef123456"))
+        st.moss_lines = []
+        c.moss_ai_command("ai status", st)
+        joined = "\n".join(st.moss_lines)
+        self.assertIn("ACTIVE", joined)
+        self.assertNotIn("sk-abcdef123456", joined)
+
+    def test_key_command_saves_and_masks(self):
+        st = c.State(moss=True)
+        self.assertTrue(c.moss_ai_command("ai key sk-abcdef123456", st))
+        self.assertEqual(c.load_ai_config().api_key, "sk-abcdef123456")
+        self.assertFalse(any("sk-abcdef123456" in line for line in st.moss_lines))
+
+    def test_bare_key_command_enters_masked_mode(self):
+        st = c.State(moss=True)
+        st.moss_cmd = "ai key"
+        c._handle_moss_key("enter", st)
+        self.assertTrue(st.moss_key_mode)
+        for ch in "sk-live-999":
+            c._handle_moss_key(ch, st)
+        self.assertEqual(st.moss_key_buf, "sk-live-999")
+        c._handle_moss_key("enter", st)
+        self.assertFalse(st.moss_key_mode)
+        self.assertEqual(st.moss_key_buf, "")
+        self.assertEqual(c.load_ai_config().api_key, "sk-live-999")
+
+    def test_base_and_model_commands(self):
+        st = c.State(moss=True)
+        c.moss_ai_command("ai base https://api.moonshot.cn/v1", st)
+        c.moss_ai_command("ai model kimi-k2", st)
+        cfg = c.load_ai_config()
+        self.assertEqual(cfg.base, "https://api.moonshot.cn/v1")
+        self.assertEqual(cfg.model, "kimi-k2")
+
+    def test_reset_clears_the_key(self):
+        c.save_ai_config(c.AIConfig(api_key="sk-abcdef123456"))
+        st = c.State(moss=True)
+        c.moss_ai_command("ai reset", st)
+        self.assertEqual(c.load_ai_config().api_key, "")
+
+    def test_ordinary_mode_denies_without_a_key(self):
+        st = c.State(moss=True)
+        st.moss_cmd = "ls -la"
+        c._handle_moss_key("enter", st)
+        joined = "\n".join(st.moss_lines)
+        self.assertIn("权限不足", joined)
+        self.assertIn("ai key", joined)
+
+    def test_ordinary_mode_routes_free_text_to_moss(self):
+        c.save_ai_config(c.AIConfig(api_key="sk-abcdef123456"))
+        seen = []
+
+        def fake_ask(state, prompt):
+            seen.append(prompt)
+            return True
+
+        with mock.patch.object(c, "moss_ai_ask", fake_ask):
+            st = c.State(moss=True)
+            st.moss_cmd = "太阳什么时候氦闪"
+            c._handle_moss_key("enter", st)
+        self.assertEqual(seen, ["太阳什么时候氦闪"])
+
+    def test_super_admin_still_reaches_ai_commands(self):
+        st = c.State(moss=True, moss_super=True)
+        st.moss_cmd = "ai"
+        with mock.patch.object(c, "run_shell") as shell:
+            c._handle_moss_key("enter", st)
+        shell.assert_not_called()
+        self.assertIn("AI 通道", "\n".join(st.moss_lines))
+
+    def test_pump_reveals_one_row_per_frame(self):
+        st = c.State(moss=True)
+        slot = queue.Queue()
+        slot.put((True, "第一行\n第二行\n第三行"))
+        st.moss_ai_pending = slot
+        st.moss_ai_busy = True
+        c.moss_ai_pump(st)
+        self.assertFalse(st.moss_ai_busy)
+        self.assertEqual(len(st.moss_ai_stream), 2)
+        self.assertEqual(len(st.moss_lines), 1)
+        for _ in range(2):
+            c.moss_ai_pump(st)
+        self.assertEqual(len(st.moss_lines), 3)
+        self.assertEqual(st.moss_ai_hist[-1]["role"], "assistant")
+
+    def test_pump_reports_errors_as_deny_lines(self):
+        st = c.State(moss=True)
+        slot = queue.Queue()
+        slot.put((False, "Invalid API key"))
+        st.moss_ai_pending = slot
+        st.moss_ai_busy = True
+        c.moss_ai_pump(st)
+        c.moss_ai_pump(st)
+        self.assertTrue(st.moss_lines[-1].startswith("[DENY] "))
+        self.assertIn("Invalid API key", st.moss_lines[-1])
+
+    def test_busy_state_renders_a_spinner_row(self):
+        palette = c.Palette(False)
+        st = c.State(moss=True, moss_ai_busy=True)
+        st.moss_lines = ["OPERATOR > 在吗", "MOSS > 在线。"]
+        for cols, rows in ((52, 20), (88, 30), (120, 40)):
+            frame = c.build_frame(st, palette, cols, rows, 0.0)
+            self.assertLessEqual(len(frame), rows, (cols, rows))
+            joined = "\n".join(frame)
+            self.assertIn("推演", joined)
+            for line in frame:
+                self.assertLessEqual(c.text_width(line), cols)
+
+    def test_history_is_capped(self):
+        st = c.State(moss=True)
+        c.save_ai_config(c.AIConfig(api_key="sk-abcdef123456"))
+        with mock.patch.object(c, "ai_chat", lambda messages, cfg=None: (True, "OK")):
+            for index in range(c.AI_HISTORY_LIMIT):
+                st.moss_lines = []
+                st.moss_ai_stream = []
+                st.moss_cmd = f"问题 {index}"
+                c._handle_moss_key("enter", st)
+                for _ in range(100):
+                    c.moss_ai_pump(st)
+                    if not st.moss_ai_busy and not st.moss_ai_stream:
+                        break
+        self.assertLessEqual(len(st.moss_ai_hist), c.AI_HISTORY_LIMIT)
 
 
 class NasaTests(unittest.TestCase):
