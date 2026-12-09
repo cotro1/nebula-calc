@@ -181,6 +181,55 @@ EN_TEXT = {
     "[SYS] clear —— 清屏": "[SYS] clear -- clear screen",
     "[SYS] <powershell 命令> —— 提权后执行任意 PowerShell 命令": "[SYS] <powershell command> -- run any PowerShell command once escalated",
     "[DENY] 权限不足 · 请输入 sudo 并校验密码": "[DENY] insufficient privileges · type sudo and pass verification",
+    # --- easter egg: NASA access portal and LEO console ---
+    "输入访问码": "ENTER CODE",
+    "拒绝访问": "ACCESS DENIED",
+    "拒绝访问 · 访问码无法识别": "ACCESS DENIED · CODE NOT RECOGNIZED",
+    "提示 · 机构缩写": "HINT · THE AGENCY",
+    "任务操作员访问": "MISSION OPERATOR ACCESS",
+    "操作员": "OPERATOR",
+    "近地轨道任务中心": "LEO MISSION CONTROL",
+    "访问码": "ACCESS CODE",
+    "近 地 轨 道 任 务 中 心": "N E A R - E A R T H   O R B I T   O P E R A T I O N S",
+    "回车认证 · Esc 返回 · TDRS-EAST": "ENTER AUTHENTICATE · ESC RETURN · TDRS-EAST",
+    "授权通过": "ACCESS GRANTED",
+    "任务操作员已验证": "MISSION OPERATOR VERIFIED",
+    "LEO 控制台已上线": "LEO CONSOLE ONLINE",
+    "近地轨道任务控制": "LEO MISSION CONTROL",
+    "实时轨道遥测": "LIVE ORBITAL TELEMETRY",
+    "链路 98%": "LINK 98%",
+    "终端输入 exit 退出 · ^C 强制退出": "EXIT IN TERMINAL · ^C FORCE QUIT",
+    "exit 退出": "exit to quit",
+    "遥测链路正常": "TELEMETRY LINK ACTIVE",
+    "轨道视窗 · 点击卫星": "ORBITAL VIEW · CLICK SATELLITE",
+    "遥测": "TELEMETRY",
+    "卫星详情 · 点击空白返回": "SATELLITE DETAIL · CLICK BLANK",
+    "命令行终端 · 输入 exit 退出": "TERMINAL · TYPE exit TO QUIT",
+    "地球": "EARTH",
+    "高度": "ALT",
+    "速度": "VEL",
+    "信号": "SIG",
+    "过境": "PASS",
+    "倾角": "INC",
+    "太阳": "SOL",
+    "地面站": "GROUND",
+    "S 波段信号": "SIGNAL · S-BAND",
+    "运营方": "OPERATOR",
+    "编号": "NORAD",
+    "周期": "PERIOD",
+    "状态": "STATUS",
+    "终端已连接 · 输入 exit 退出": "TERMINAL LINKED · TYPE exit TO QUIT",
+    "已返回遥测": "returned to telemetry",
+    "命令：exit 退出 · help 帮助 · status 状态 · clear 清屏": "commands: exit quit · help · status · clear",
+    "当前卫星：{name}": "current satellite: {name}",
+    "未知命令：{cmd}": "unknown command: {cmd}",
+    "已选择卫星：{name}": "selected satellite: {name}",
+    "轨道稳定 · 控制台就绪": "ORBIT STABLE · GO FOR CONSOLE",
+    "太阳能帆板电流正常": "SOLAR ARRAY CURRENT NOMINAL",
+    "姿态控制 · CMG 模式": "ATTITUDE CONTROL · CMG MODE",
+    "下一次过境窗口 00:42:17": "NEXT PASS WINDOW 00:42:17",
+    "近地网络已捕获卫星": "NEAR-EARTH NETWORK HAS THE BIRD",
+    "Ku 波段下行链路锁定": "Ku-BAND DOWNLINK LOCKED",
 }
 
 
@@ -239,6 +288,167 @@ def enable_vt() -> None:
         pass
 
 
+_MOUSE_ENABLED = False
+_WIN_MOUSE_HANDLE = None
+_WIN_MOUSE_MODE = None
+
+
+def _parse_mouse_sequence(seq: bytes) -> str | None:
+    """Parse an SGR mouse report (``ESC [ < b ; x ; y M/m``)."""
+    if not (seq.startswith(b"[<") and seq.endswith((b"M", b"m"))):
+        return None
+    try:
+        text = seq.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    match = re.fullmatch(r"\[<(\d+);(\d+);(\d+)([Mm])", text)
+    if not match:
+        return None
+    button, x, y, suffix = match.groups()
+    action = "press" if suffix == "M" else "release"
+    return f"mouse:{int(button)}:{int(x) - 1}:{int(y) - 1}:{action}"
+
+
+def _win_console_mouse_event() -> str | None:
+    """Read a native Windows console mouse click without disturbing keys."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+
+        state = getattr(_win_console_mouse_event, "_state", None)
+        if state is None:
+            class Coord(ctypes.Structure):
+                _fields_ = [("X", ctypes.c_short), ("Y", ctypes.c_short)]
+
+            class MouseEvent(ctypes.Structure):
+                _fields_ = [
+                    ("dwMousePosition", Coord),
+                    ("dwButtonState", ctypes.c_ulong),
+                    ("dwControlKeyState", ctypes.c_ulong),
+                    ("dwEventFlags", ctypes.c_ulong),
+                ]
+
+            class KeyEvent(ctypes.Structure):
+                _fields_ = [
+                    ("bKeyDown", ctypes.c_int),
+                    ("wRepeatCount", ctypes.c_ushort),
+                    ("wVirtualKeyCode", ctypes.c_ushort),
+                    ("wVirtualScanCode", ctypes.c_ushort),
+                    ("uChar", ctypes.c_wchar),
+                    ("dwControlKeyState", ctypes.c_ulong),
+                ]
+
+            class Event(ctypes.Union):
+                _fields_ = [("KeyEvent", KeyEvent), ("MouseEvent", MouseEvent)]
+
+            class InputRecord(ctypes.Structure):
+                _fields_ = [("EventType", ctypes.c_ushort), ("Event", Event)]
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GetStdHandle.restype = ctypes.c_void_p
+            kernel32.PeekConsoleInputW.argtypes = [
+                ctypes.c_void_p,
+                ctypes.POINTER(InputRecord),
+                ctypes.c_ulong,
+                ctypes.POINTER(ctypes.c_ulong),
+            ]
+            kernel32.ReadConsoleInputW.argtypes = list(
+                kernel32.PeekConsoleInputW.argtypes
+            )
+            state = (kernel32, InputRecord)
+            _win_console_mouse_event._state = state
+
+        kernel32, InputRecord = state
+        handle = kernel32.GetStdHandle(-10)
+        for _ in range(32):
+            record = InputRecord()
+            read = ctypes.c_ulong()
+            if not kernel32.PeekConsoleInputW(
+                handle, ctypes.byref(record), 1, ctypes.byref(read)
+            ):
+                return None
+            if read.value == 0:
+                return None
+            if record.EventType == 0x0002:  # MOUSE_EVENT
+                if not kernel32.ReadConsoleInputW(
+                    handle, ctypes.byref(record), 1, ctypes.byref(read)
+                ):
+                    return None
+                mouse = record.Event.MouseEvent
+                if (mouse.dwEventFlags in (0, 0x0002)) and (
+                    mouse.dwButtonState & 0x0001
+                ):
+                    x = mouse.dwMousePosition.X
+                    y = mouse.dwMousePosition.Y
+                    return f"mouse:0:{x}:{y}:press"
+                continue
+            if record.EventType == 0x0001:  # KEY_EVENT
+                if record.Event.KeyEvent.bKeyDown:
+                    # Leave real keys for msvcrt; it knows the console layout.
+                    return None
+            # Discard key-up, resize and menu events so a click is never stuck.
+            if not kernel32.ReadConsoleInputW(
+                handle, ctypes.byref(record), 1, ctypes.byref(read)
+            ):
+                return None
+        return None
+    except Exception:
+        return None
+
+
+def enable_mouse() -> None:
+    """Turn on click reporting for the NASA console."""
+    global _MOUSE_ENABLED, _WIN_MOUSE_HANDLE, _WIN_MOUSE_MODE
+    if _MOUSE_ENABLED:
+        return
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.GetStdHandle.restype = ctypes.c_void_p
+            handle = kernel32.GetStdHandle(-10)
+            mode = ctypes.c_ulong()
+            if kernel32.GetConsoleMode(handle, ctypes.byref(mode)):
+                _WIN_MOUSE_HANDLE = handle
+                _WIN_MOUSE_MODE = mode.value
+                new_mode = (mode.value | 0x0010 | 0x0080) & ~0x0040
+                kernel32.SetConsoleMode(handle, new_mode)
+        except Exception:
+            pass
+        _MOUSE_ENABLED = True
+        return
+    sys.stdout.write("\x1b[?1000h\x1b[?1006h")
+    sys.stdout.flush()
+    _MOUSE_ENABLED = True
+
+
+def disable_mouse() -> None:
+    """Restore the terminal after the NASA console closes."""
+    global _MOUSE_ENABLED, _WIN_MOUSE_HANDLE, _WIN_MOUSE_MODE
+    if not _MOUSE_ENABLED:
+        return
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            if _WIN_MOUSE_HANDLE is not None and _WIN_MOUSE_MODE is not None:
+                kernel32 = ctypes.windll.kernel32
+                kernel32.SetConsoleMode(_WIN_MOUSE_HANDLE, _WIN_MOUSE_MODE)
+        except Exception:
+            pass
+    else:
+        try:
+            sys.stdout.write("\x1b[?1000l\x1b[?1006l")
+            sys.stdout.flush()
+        except Exception:
+            pass
+    _WIN_MOUSE_HANDLE = None
+    _WIN_MOUSE_MODE = None
+    _MOUSE_ENABLED = False
+
+
 class RawInput:
     """Cross-platform single-key reader."""
 
@@ -289,6 +499,10 @@ class RawInput:
             while time.monotonic() < deadline:
                 if msvcrt.kbhit():
                     return self.key()
+                if _MOUSE_ENABLED:
+                    mouse = _win_console_mouse_event()
+                    if mouse:
+                        return mouse
                 time.sleep(0.01)
             return None
         import select
@@ -325,13 +539,21 @@ class RawInput:
             raise EOFError
         if first == b"\x1b":
             seq = b""
-            while len(seq) < 4:
+            while len(seq) < 32:
                 ready, _, _ = select.select([fd], [], [], 0.02)
                 if not ready:
                     break
                 seq += os.read(fd, 1)
+                if seq.startswith(b"[<"):
+                    if seq.endswith((b"M", b"m")):
+                        break
+                elif len(seq) >= 4:
+                    break
             if not seq:
                 return "esc"
+            mouse = _parse_mouse_sequence(seq)
+            if mouse:
+                return mouse
             table = {
                 b"[A": "up", b"[B": "down", b"[C": "right", b"[D": "left",
                 b"[H": "home", b"[F": "end", b"OH": "home", b"OF": "end",
@@ -732,6 +954,13 @@ class State:
     nasa_station: str = "WHITE SANDS"
     nasa_session: str = "0x00000000"
     nasa_message: str = ""
+    nasa_fleet: list = field(default_factory=list)
+    nasa_selected: int = -1
+    nasa_cmd: str = ""
+    nasa_log: list = field(default_factory=list)
+    nasa_hits: list = field(default_factory=list)
+    nasa_orbit_rect: tuple = (0, 0, 0, 0)
+    nasa_backdrop: tuple | None = None
 
 
 def _finite_number(value) -> bool:
@@ -4096,18 +4325,163 @@ NASA_RED = (252, 61, 41)
 NASA_WHITE = (235, 244, 255)
 NASA_STAR = (58, 74, 118)
 NASA_DIM = (92, 118, 170)
+# Orbital lanes: (x radius, y radius, angular speed per tick, ring density, colour).
+# Radii are fractions of the viewport ellipse; speeds are deliberately slow so
+# spacecraft drift like real passes instead of whipping around.
+NASA_ORBIT_LANES = (
+    (1.00, 0.98, 0.009, 6, (92, 126, 190)),
+    (0.72, 0.72, 0.013, 7, (72, 102, 162)),
+    (0.44, 0.46, 0.018, 8, (110, 144, 210)),
+)
 NASA_TRIGGER = "nasa"
 NASA_CODE = "nasa"
 NASA_STATIONS = ("WHITE SANDS", "GOLDSTONE", "MADRID", "CANBERRA")
-NASA_CRAFT = ("ISS", "AQUA", "TERRA", "LANDSAT-9", "SENTINEL-6")
 NASA_MESSAGES = (
-    "ORBIT STABLE · GO FOR CONSOLE",
-    "SOLAR ARRAY CURRENT NOMINAL",
-    "ATTITUDE CONTROL · CMG MODE",
-    "NEXT PASS WINDOW 00:42:17",
-    "NEAR-EARTH NETWORK HAS THE BIRD",
-    "Ku-BAND DOWNLINK LOCKED",
+    "轨道稳定 · 控制台就绪",
+    "太阳能帆板电流正常",
+    "姿态控制 · CMG 模式",
+    "下一次过境窗口 00:42:17",
+    "近地网络已捕获卫星",
+    "Ku 波段下行链路锁定",
 )
+
+
+@dataclass(frozen=True)
+class NasaSatellite:
+    """A catalogue entry for one near-Earth satellite."""
+
+    name: str
+    name_zh: str
+    norad: str
+    kind_zh: str
+    kind_en: str
+    altitude: float
+    velocity: float
+    inclination: float
+    period: float
+    operator_zh: str
+    operator_en: str
+    status_zh: str
+    status_en: str
+    summary_zh: str
+    summary_en: str
+
+
+NASA_SATELLITES = (
+    NasaSatellite(
+        "ISS", "国际空间站", "25544", "空间站", "Space station",
+        408.4, 7.660, 51.64, 92.9,
+        "NASA / Roscosmos / ESA / JAXA / CSA", "NASA / Roscosmos / ESA / JAXA / CSA",
+        "载人", "Crewed",
+        "长期载人轨道实验室，支持微重力科学与技术验证。",
+        "Long-duration crewed laboratory for microgravity science and technology demos.",
+    ),
+    NasaSatellite(
+        "TIANGONG", "天宫空间站", "48274", "空间站", "Space station",
+        389.0, 7.680, 41.47, 92.2,
+        "中国载人航天工程", "China Manned Space Agency",
+        "载人", "Crewed",
+        "模块化空间站，支持交会对接、生命科学与在轨实验。",
+        "Modular station supporting rendezvous, life science and in-orbit experiments.",
+    ),
+    NasaSatellite(
+        "HUBBLE", "哈勃空间望远镜", "20580", "空间望远镜", "Space telescope",
+        535.0, 7.590, 28.47, 95.4,
+        "NASA / ESA", "NASA / ESA",
+        "科学观测", "Science",
+        "深空光学观测平台，持续拍摄高分辨率宇宙图像。",
+        "Optical observatory delivering high-resolution images of the deep universe.",
+    ),
+    NasaSatellite(
+        "TERRA", "泰拉卫星", "25994", "地球观测", "Earth observation",
+        705.0, 7.500, 98.20, 98.8,
+        "NASA", "NASA",
+        "在轨", "Operational",
+        "太阳同步轨道旗舰，监测陆地、海洋与大气系统。",
+        "Flagship sun-synchronous mission monitoring land, ocean and atmosphere.",
+    ),
+    NasaSatellite(
+        "AQUA", "水环境卫星", "27424", "地球观测", "Earth observation",
+        705.0, 7.500, 98.20, 98.8,
+        "NASA", "NASA",
+        "在轨", "Operational",
+        "专注全球水循环、降水、蒸发与云层观测。",
+        "Observes the global water cycle, precipitation, evaporation and clouds.",
+    ),
+    NasaSatellite(
+        "LANDSAT-9", "陆地卫星 9 号", "49260", "地球观测", "Earth observation",
+        705.0, 7.500, 98.20, 98.8,
+        "NASA / USGS", "NASA / USGS",
+        "在轨", "Operational",
+        "延续五十年的陆地遥感记录，服务资源与环境监测。",
+        "Continues a fifty-year land-imaging record for resource and environment monitoring.",
+    ),
+    NasaSatellite(
+        "SENTINEL-6", "哨兵 6 号", "46984", "海洋测高", "Ocean altimetry",
+        1336.0, 7.200, 66.00, 112.0,
+        "ESA / NASA / NOAA / EUMETSAT", "ESA / NASA / NOAA / EUMETSAT",
+        "在轨", "Operational",
+        "高精度海面高度测量，跟踪海平面与海洋环流。",
+        "High-precision sea-surface height measurements for sea level and circulation.",
+    ),
+    NasaSatellite(
+        "NOAA-20", "NOAA-20 气象卫星", "43013", "气象观测", "Weather",
+        824.0, 7.450, 98.70, 101.4,
+        "NOAA", "NOAA",
+        "在轨", "Operational",
+        "极轨气象卫星，提供全球温度、湿度和云图数据。",
+        "Polar weather satellite providing global temperature, humidity and cloud data.",
+    ),
+    NasaSatellite(
+        "SUOMI NPP", "索米 NPP 卫星", "37849", "气象观测", "Weather",
+        833.0, 7.440, 98.70, 101.4,
+        "NASA / NOAA", "NASA / NOAA",
+        "在轨", "Operational",
+        "地球观测与气象预报试验平台，延续关键气候数据记录。",
+        "Earth observation and weather demonstration platform extending climate records.",
+    ),
+    NasaSatellite(
+        "ICESAT-2", "冰层测高卫星", "43613", "冰层测高", "Ice altimetry",
+        496.0, 7.620, 92.00, 94.2,
+        "NASA", "NASA",
+        "科学观测", "Science",
+        "激光测高仪测量冰盖、海冰与森林冠层高度变化。",
+        "Laser altimeter measuring ice sheets, sea ice and forest canopy height.",
+    ),
+    NasaSatellite(
+        "GRACE-FO", "重力复原卫星", "43476", "重力测量", "Gravity science",
+        490.0, 7.620, 89.00, 94.5,
+        "NASA / GFZ", "NASA / GFZ",
+        "科学观测", "Science",
+        "双星编队追踪地球重力场与地下水储量变化。",
+        "Twin satellites tracking Earth's gravity field and groundwater storage changes.",
+    ),
+    NasaSatellite(
+        "CYGNSS", "气旋全球导航卫星", "41884", "飓风监测", "Hurricane monitoring",
+        536.0, 7.590, 35.00, 95.0,
+        "NASA", "NASA",
+        "科学观测", "Science",
+        "利用导航卫星反射信号探测热带气旋海面风场。",
+        "Uses navigation-satellite reflections to sense tropical-cyclone ocean winds.",
+    ),
+    NasaSatellite(
+        "STARLINK-30000", "星链卫星", "58000", "通信星座", "Communications",
+        550.0, 7.590, 53.00, 95.4,
+        "SpaceX", "SpaceX",
+        "在轨", "Operational",
+        "低轨宽带通信星座节点，提供全球互联网接入。",
+        "Low-Earth-orbit broadband node providing global internet access.",
+    ),
+    NasaSatellite(
+        "ONEWEB-0001", "一网卫星", "44000", "通信星座", "Communications",
+        1200.0, 7.270, 87.90, 109.2,
+        "OneWeb", "OneWeb",
+        "在轨", "Operational",
+        "极轨宽带通信星座节点，覆盖高纬度地区。",
+        "Polar broadband constellation node covering high-latitude regions.",
+    ),
+)
+NASA_CRAFT = tuple(sat.name for sat in NASA_SATELLITES)
 NASA_ART = [
     "███╗   ██╗ █████╗ ███████╗ █████╗",
     "████╗  ██║██╔══██╗██╔════╝██╔══██╗",
@@ -4138,6 +4512,82 @@ def make_nasa_plan(rng=None) -> NasaLinkPlan:
         station=rng.choice(NASA_STATIONS),
         session=f"0x{rng.getrandbits(32):08X}",
     )
+
+
+def _nasa_satellite_index(value: str) -> int:
+    needle = (value or "").strip().lower()
+    for index, sat in enumerate(NASA_SATELLITES):
+        if needle in (sat.name.lower(), sat.name_zh.lower(), sat.norad):
+            return index
+    return 0
+
+
+def _nasa_active_fleet(st: State) -> list[int]:
+    fleet = []
+    for index in getattr(st, "nasa_fleet", []) or []:
+        if isinstance(index, int) and 0 <= index < len(NASA_SATELLITES):
+            if index not in fleet:
+                fleet.append(index)
+    if not fleet:
+        primary = _nasa_satellite_index(st.nasa_craft)
+        fleet = [primary] + [
+            index for index in range(len(NASA_SATELLITES)) if index != primary
+        ][:6]
+    return fleet
+
+
+def _nasa_primary_satellite(st: State) -> NasaSatellite:
+    fleet = _nasa_active_fleet(st)
+    return NASA_SATELLITES[fleet[0]] if fleet else NASA_SATELLITES[0]
+
+
+def _nasa_selected_satellite(st: State) -> NasaSatellite | None:
+    index = getattr(st, "nasa_selected", -1)
+    if isinstance(index, int) and 0 <= index < len(NASA_SATELLITES):
+        return NASA_SATELLITES[index]
+    return None
+
+
+def _nasa_satellite_name(sat: NasaSatellite) -> str:
+    return sat.name if LANG == "en" else f"{sat.name_zh} · {sat.name}"
+
+
+def _nasa_label(text: str, width: int = 4) -> str:
+    return text + " " * max(0, width - text_width(text))
+
+
+def _nasa_wrap(text: str, width: int) -> list[str]:
+    """Wrap mixed Chinese/English text by display width."""
+    width = max(1, width)
+    lines: list[str] = []
+    line = ""
+    for word in text.split(" "):
+        if not word:
+            word = " "
+        candidate = word if not line else line + " " + word
+        if text_width(candidate) <= width:
+            line = candidate
+            continue
+        if line:
+            lines.append(line)
+            line = ""
+        if text_width(word) <= width:
+            line = word
+            continue
+        chunk = ""
+        used = 0
+        for char in word:
+            char_w = char_width(char)
+            if chunk and used + char_w > width:
+                lines.append(chunk)
+                chunk = ""
+                used = 0
+            chunk += char
+            used += char_w
+        line = chunk
+    if line or not lines:
+        lines.append(line)
+    return lines
 
 
 def _nasa_title_art(rows: int, width: int) -> list[str]:
@@ -4216,26 +4666,29 @@ def _nasa_gate_card(st: State, pal: Palette, cols: int, tick: int) -> list[str]:
     if mask:
         field = [(mask + cursor, pal.style(NASA_WHITE, bold=True))]
     else:
-        field = [(cursor, pal.style(NASA_WHITE, bold=True)), ("  ENTER CODE", pal.style(NASA_DIM, dim=True))]
+        field = [
+            (cursor, pal.style(NASA_WHITE, bold=True)),
+            ("  " + t("输入访问码"), pal.style(NASA_DIM, dim=True)),
+        ]
     if st.nasa_pw_error:
-        error_text = st.nasa_pw_error
+        error_text = t(st.nasa_pw_error)
         if text_width(error_text) > card_w - 6:
-            error_text = "ACCESS DENIED"
+            error_text = t("拒绝访问")
         note = [(error_text, pal.style(NASA_RED, bold=True))]
     else:
-        note = [("HINT · THE AGENCY", pal.style(NASA_DIM, dim=True))]
+        note = [(t("提示 · 机构缩写"), pal.style(NASA_DIM, dim=True))]
     return [
-        border_top(card_w, "MISSION OPERATOR ACCESS", pal, NASA_BLUE),
+        border_top(card_w, t("任务操作员访问"), pal, NASA_BLUE),
         box_row(
             [
-                ("OPERATOR  ", pal.style(C["muted"])),
-                ("LEO MISSION CONTROL", pal.style(NASA_WHITE, bold=True)),
+                (_nasa_label(t("操作员"), 8), pal.style(C["muted"])),
+                (t("近地轨道任务中心"), pal.style(NASA_WHITE, bold=True)),
             ],
             card_w,
             pal,
         ),
         box_row([], card_w, pal),
-        box_row([("ACCESS CODE", pal.style(C["muted"]))], card_w, pal),
+        box_row([(t("访问码"), pal.style(C["muted"]))], card_w, pal),
         box_row(field, card_w, pal),
         box_row(note, card_w, pal),
         border_bottom(card_w, pal),
@@ -4259,7 +4712,7 @@ def nasa_gate_frame(st: State, pal: Palette, cols: int, rows: int, tick: int = 0
             )
             content.append(pal.style(rgb, bold=True) + line.rstrip() + pal.reset)
         if rows >= 22:
-            subtitle = cut_text("N E A R - E A R T H   O R B I T   O P E R A T I O N S", cols)
+            subtitle = cut_text(t("近 地 轨 道 任 务 中 心"), cols)
             content.append(pal.style(NASA_CYAN, bold=True) + subtitle + pal.reset)
         content.append("")
     elif rows >= 11:
@@ -4268,7 +4721,7 @@ def nasa_gate_frame(st: State, pal: Palette, cols: int, rows: int, tick: int = 0
 
     content.extend(_nasa_gate_card(st, pal, cols, tick))
     content.append("")
-    hint = cut_text("ENTER AUTHENTICATE · ESC RETURN · TDRS-EAST", cols)
+    hint = cut_text(t("回车认证 · Esc 返回 · TDRS-EAST"), cols)
     content.append(pal.style(NASA_DIM, dim=True) + hint + pal.reset)
     return _nasa_overlay(content, cols, rows, tick, pal)
 
@@ -4289,13 +4742,13 @@ def nasa_grant_frame(cols: int, rows: int, pal: Palette, plan: NasaLinkPlan, tic
         pal.style(NASA_BLUE, bold=True) + "N A S A" + pal.reset,
         seg_row(track, track_w, align="center", reset=pal.reset),
         "",
-        border_top(card_w, "ACCESS GRANTED", pal, C["green"]),
+        border_top(card_w, t("授权通过"), pal, C["green"]),
         box_row(
-            [("MISSION OPERATOR VERIFIED", pal.style(NASA_WHITE, bold=True))],
+            [(t("任务操作员已验证"), pal.style(NASA_WHITE, bold=True))],
             card_w,
             pal,
         ),
-        box_row([("LEO CONSOLE ONLINE", pal.style(NASA_CYAN, bold=True))], card_w, pal),
+        box_row([(t("LEO 控制台已上线"), pal.style(NASA_CYAN, bold=True))], card_w, pal),
         border_bottom(card_w, pal),
         "",
         pal.style(NASA_DIM, dim=True)
@@ -4309,37 +4762,37 @@ def _nasa_header(st: State, pal: Palette, width: int, rows: int) -> list[str]:
     if width >= 62:
         left = [
             ("NASA", pal.style(NASA_BLUE, bold=True)),
-            (" // LEO MISSION CONTROL", pal.style(NASA_WHITE, bold=True)),
+            (" // " + t("近地轨道任务控制"), pal.style(NASA_WHITE, bold=True)),
         ]
         right = [(f"{st.nasa_craft} · {st.nasa_station}", pal.style(NASA_CYAN))]
     else:
         left = [
             ("NASA", pal.style(NASA_BLUE, bold=True)),
-            (f" // LEO · {st.nasa_craft}", pal.style(NASA_WHITE, bold=True)),
+            (" // " + t("近地轨道任务控制"), pal.style(NASA_WHITE, bold=True)),
         ]
         right = []
     out = [_nasa_sides(left, right, width, pal)]
     if rows >= 24:
         if width >= 60:
-            left = [("LIVE ORBITAL TELEMETRY", pal.style(C["muted"]))]
+            left = [(t("实时轨道遥测"), pal.style(C["muted"]))]
             left.append((" · TDRS-EAST", pal.style(NASA_DIM, dim=True)))
-            right = [(f"{st.nasa_session} · LINK 98%", pal.style(NASA_DIM, dim=True))]
+            right = [(f"{st.nasa_session} · " + t("链路 98%"), pal.style(NASA_DIM, dim=True))]
         else:
-            left = [("LIVE ORBITAL TELEMETRY", pal.style(C["muted"]))]
+            left = [(t("实时轨道遥测"), pal.style(C["muted"]))]
             right = []
         out.append(_nasa_sides(left, right, width, pal))
     return out
 
 
 def _nasa_footer(st: State, pal: Palette, width: int) -> str:
-    message = "● " + (st.nasa_message or "TELEMETRY LINK ACTIVE")
-    full_right = "^C EXIT · RESTART TO RESTORE"
-    if width >= 62:
+    message = "● " + t(st.nasa_message or "遥测链路正常")
+    full_right = t("终端输入 exit 退出 · ^C 强制退出")
+    if width >= 66:
         left_w = width - text_width(full_right) - 1
         left = [(cut_text(message, max(8, left_w)), pal.style(C["green"]))]
         right = [(full_right, pal.style(NASA_DIM, dim=True))]
         return _nasa_sides(left, right, width, pal)
-    short_right = "^C EXIT"
+    short_right = t("exit 退出")
     left_w = width - text_width(short_right) - 1
     if left_w >= 12:
         left = [(cut_text(message, left_w), pal.style(C["green"]))]
@@ -4364,13 +4817,65 @@ def _nasa_grid_segments(grid, styles, width: int, style_map) -> list[list[tuple[
     return rows
 
 
-def _nasa_orbit_segments(width: int, height: int, tick: int, pal: Palette):
-    width = max(8, width)
-    height = max(3, height)
-    grid = [[" "] * width for _ in range(height)]
-    styles = [[None] * width for _ in range(height)]
+def _nasa_legend_rows(width: int, fleet: list[int], selected: int, pal: Palette):
+    entries = []
+    for pos, index in enumerate(fleet):
+        sat = NASA_SATELLITES[index]
+        entries.append((pos, index, f"{pos + 1} {sat.name}"))
+    lines = []
+    current = []
+    used = 0
+    for pos, index, text in entries:
+        if text_width(text) > width:
+            text = cut_text(text, width)
+        item_w = text_width(text)
+        add = item_w + (2 if current else 0)
+        if current and used + add > width:
+            lines.append(current)
+            current = []
+            used = 0
+            add = item_w
+        current.append((pos, index, text))
+        used += add
+    if current:
+        lines.append(current)
+    out = []
+    for line in lines[:2]:
+        segments = []
+        for _pos, index, text in line:
+            if segments:
+                segments.append(("  ", pal.style(NASA_DIM, dim=True)))
+            style = (
+                pal.style((251, 191, 36), bold=True)
+                if index == selected
+                else pal.style(NASA_DIM, dim=True)
+            )
+            segments.append((text, style))
+        out.append(segments)
+    return out
 
-    for y in range(height):
+
+def _nasa_orbit_segments(
+    width: int,
+    height: int,
+    tick: int,
+    pal: Palette,
+    fleet=None,
+    selected: int = -1,
+):
+    width = max(8, width)
+    height = max(2, height)
+    fleet = list(fleet or [])
+    marker_limit = 7 if width >= 50 else 5 if width >= 28 else 3
+    fleet = fleet[:marker_limit]
+    legend_rows = _nasa_legend_rows(width, fleet, selected, pal) if height >= 7 else []
+    legend_h = min(len(legend_rows), max(0, height - 3))
+    separator_h = 1 if legend_h and height - legend_h >= 4 else 0
+    orbit_h = max(3, height - legend_h - separator_h)
+    grid = [[" "] * width for _ in range(orbit_h)]
+    styles = [[None] * width for _ in range(orbit_h)]
+
+    for y in range(orbit_h):
         for x in range(width):
             char = _nasa_star_char(y, x, tick)
             if char != " ":
@@ -4378,20 +4883,29 @@ def _nasa_orbit_segments(width: int, height: int, tick: int, pal: Palette):
                 styles[y][x] = "star"
 
     cx = (width - 1) / 2.0
-    cy = (height - 1) / 2.0
-    orbit_x = max(4.0, width / 2.0 - 1.5)
-    orbit_y = max(1.5, height / 2.0 - 0.5)
-    for step in range(360):
-        angle = math.radians(step)
-        x = round(cx + orbit_x * math.cos(angle))
-        y = round(cy + orbit_y * math.sin(angle))
-        if 0 <= x < width and 0 <= y < height:
-            grid[y][x] = "·"
-            styles[y][x] = "orbit"
+    cy = (orbit_h - 1) / 2.0
+    orbit_x = max(4.0, width / 2.0 - 2.5)
+    orbit_y = max(0.8, (orbit_h - 1) / 2.0 - 0.2)
+
+    # One ring per lane in use, so the fleet spreads across distinct tracks
+    # instead of stacking on a single ellipse.
+    lane_count = min(len(NASA_ORBIT_LANES), max(1, len(fleet)))
+    for lane in range(lane_count):
+        sx, sy, _speed, density, _color = NASA_ORBIT_LANES[lane]
+        lx = orbit_x * sx
+        ly = max(0.6, orbit_y * sy)
+        for step in range(0, 360, density):
+            angle = math.radians(step)
+            x = round(cx + lx * math.cos(angle))
+            y = round(cy + ly * math.sin(angle))
+            if 0 <= x < width and 0 <= y < orbit_h:
+                if grid[y][x] == " " or styles[y][x] == "star":
+                    grid[y][x] = "·"
+                    styles[y][x] = f"orbit{lane}"
 
     earth_x = max(2.0, min(width / 5.0, 9.0))
-    earth_y = max(1.0, min(height / 4.0, 4.0))
-    for y in range(height):
+    earth_y = max(1.0, min(orbit_h / 4.0, 4.0))
+    for y in range(orbit_h):
         for x in range(width):
             dx = (x - cx) / earth_x
             dy = (y - cy) / earth_y
@@ -4407,33 +4921,74 @@ def _nasa_orbit_segments(width: int, height: int, tick: int, pal: Palette):
                     grid[y][x] = "░"
                     styles[y][x] = "earth_edge"
 
-    label = "EARTH"
-    if width >= int(earth_x * 2 + len(label)) and height >= 3:
-        start = int(round(cx)) - len(label) // 2
-        for index, char in enumerate(label):
-            x = start + index
+    label = t("地球")
+    if width >= int(earth_x * 2 + text_width(label)) and orbit_h >= 3:
+        start = int(round(cx)) - text_width(label) // 2
+        row = int(round(cy))
+        x = start
+        for char in label:
+            char_w = char_width(char)
             if 0 <= x < width:
-                grid[int(round(cy))][x] = char
-                styles[int(round(cy))][x] = "label"
+                grid[row][x] = char
+                styles[row][x] = "label"
+                for offset in range(1, char_w):
+                    if x + offset < width:
+                        grid[row][x + offset] = ""
+                        styles[row][x + offset] = "label"
+            x += char_w
 
-    angle = -0.6 + tick * 0.11
-    sat_x = round(cx + orbit_x * math.cos(angle))
-    sat_y = round(cy + orbit_y * math.sin(angle))
-    if 0 <= sat_x < width and 0 <= sat_y < height:
-        grid[sat_y][sat_x] = "◆"
-        styles[sat_y][sat_x] = "satellite"
+    hits = []
+    taken = set()
+    for pos, catalog_index in enumerate(fleet):
+        lane = pos % len(NASA_ORBIT_LANES)
+        sx, sy, speed, _density, _color = NASA_ORBIT_LANES[lane]
+        slot = pos // len(NASA_ORBIT_LANES)
+        angle = lane * 1.25 + tick * speed + slot * 2.05
+        lx = orbit_x * sx
+        ly = max(0.6, orbit_y * sy)
+        sat_x = round(cx + lx * math.cos(angle))
+        sat_y = round(cy + ly * math.sin(angle))
+        marker = f"[{pos + 1}]" if width >= 18 else str(pos + 1)
+        mw = len(marker)
+        start = sat_x - text_width(marker) // 2
+        # keep markers apart: nudge sideways until a free slot is found
+        best = None
+        for shift in (0, mw, -mw, 2 * mw, -2 * mw, 3 * mw, -3 * mw):
+            cand = start + shift
+            if cand < 0 or cand + mw > width:
+                continue
+            if all((cand + i, sat_y) not in taken for i in range(mw)):
+                best = cand
+                break
+        if best is not None and 0 <= sat_y < orbit_h:
+            for offset, char in enumerate(marker):
+                grid[sat_y][best + offset] = char
+                taken.add((best + offset, sat_y))
+                styles[sat_y][best + offset] = (
+                    "sat_selected" if catalog_index == selected else "satellite"
+                )
+            hits.append((best, sat_y, mw, catalog_index))
 
     style_map = {
         None: "",
         "star": pal.style(NASA_STAR, dim=True),
-        "orbit": pal.style(NASA_DIM, dim=True),
         "earth_edge": pal.style((35, 92, 158)),
         "earth_mid": pal.style((48, 121, 196)),
         "earth_core": pal.style((72, 158, 228)),
         "label": pal.style(NASA_WHITE, bold=True),
         "satellite": pal.style((251, 191, 36), bold=True),
+        "sat_selected": pal.style(NASA_WHITE, bold=True, bg=(18, 70, 140)),
     }
-    return _nasa_grid_segments(grid, styles, width, style_map)
+    for lane, (_sx, _sy, _speed, _density, color) in enumerate(NASA_ORBIT_LANES):
+        style_map[f"orbit{lane}"] = pal.style(color, dim=True)
+    rows = _nasa_grid_segments(grid, styles, width, style_map)
+    if legend_h:
+        if separator_h and len(rows) < height - legend_h:
+            rows.append([])
+        rows.extend(legend_rows[:legend_h])
+    while len(rows) < height:
+        rows.append([])
+    return rows[:height], hits
 
 
 def _nasa_bar(ratio: float, width: int) -> str:
@@ -4462,10 +5017,11 @@ def _nasa_signal_rows(width: int, height: int, tick: int, pal: Palette):
 
 def _nasa_telemetry_segments(st: State, width: int, pal: Palette, height: int = 0):
     width = max(10, width)
+    sat = _nasa_primary_satellite(st)
     phase = st.nasa_tick / 18.0
-    altitude = 408.4 + 2.8 * math.sin(phase * 0.9 + 0.4)
-    velocity = 7.660 + 0.006 * math.cos(phase * 1.2)
-    inclination = 51.64 + 0.03 * math.sin(phase * 0.4)
+    altitude = sat.altitude + 2.8 * math.sin(phase * 0.9 + 0.4)
+    velocity = sat.velocity + 0.006 * math.cos(phase * 1.2)
+    inclination = sat.inclination + 0.03 * math.sin(phase * 0.4)
     signal = 0.94 + 0.04 * math.sin(phase * 1.6)
     solar = 18.7 + 0.5 * math.sin(phase * 0.7)
     aos = 12 + (st.nasa_tick // 20) % 47
@@ -4477,35 +5033,36 @@ def _nasa_telemetry_segments(st: State, width: int, pal: Palette, height: int = 
 
     def gauge(label: str, value: str, ratio: float, color) -> list[tuple[str, str]]:
         return [
-            (f"{label:<4}", pal.style(C["muted"])),
-            (f"{value:>8}", pal.style(NASA_WHITE, bold=True)),
+            (_nasa_label(label, 4), pal.style(C["muted"])),
+            (f"{value:>9}", pal.style(NASA_WHITE, bold=True)),
             (" ", ""),
             (_nasa_bar(ratio, bar_w), pal.style(color)),
         ]
 
     rows = [
-        gauge("ALT", f"{altitude:.1f}km", (altitude - 380.0) / 60.0, NASA_CYAN),
-        gauge("VEL", f"{velocity:.2f}km/s", (velocity - 7.5) / 0.3, C["green"]),
-        gauge("SIG", f"{signal * 100:.0f}%", signal, signal_color),
-        gauge("PASS", f"{pass_ratio * 100:.0f}%", pass_ratio, C["amber"]),
-        gauge("INC", f"{inclination:.1f}°", inclination / 90.0, C["violet"]),
-        gauge("SOL", f"{solar:.1f}A", solar / 30.0, C["amber"]),
+        gauge(t("高度"), f"{altitude:.1f}km", min(1.0, altitude / 1400.0), NASA_CYAN),
+        gauge(t("速度"), f"{velocity:.2f}km/s", (velocity - 7.0) / 0.8, C["green"]),
+        gauge(t("信号"), f"{signal * 100:.0f}%", signal, signal_color),
+        gauge(t("过境"), f"{pass_ratio * 100:.0f}%", pass_ratio, C["amber"]),
+        gauge(t("倾角"), f"{inclination:.1f}°", inclination / 100.0, C["violet"]),
+        gauge(t("太阳"), f"{solar:.1f}A", solar / 30.0, C["amber"]),
     ]
+    ground_label = _nasa_label(t("地面站"), 8)
     if width >= 33:
         aos_text = f" · AOS 00:{aos:02d}"
         los_text = f" · LOS 00:{los:02d}"
         ground = [
-            ("GROUND  ", pal.style(C["muted"])),
+            (ground_label, pal.style(C["muted"])),
             (st.nasa_station, pal.style(NASA_WHITE)),
             (aos_text, pal.style(NASA_DIM, dim=True)),
         ]
-        if width >= text_width("GROUND  " + st.nasa_station + aos_text + los_text):
+        if width >= text_width(ground_label + st.nasa_station + aos_text + los_text):
             ground.append((los_text, pal.style(NASA_DIM, dim=True)))
         rows.append(ground)
     else:
         rows.append(
             [
-                ("GS  ", pal.style(C["muted"])),
+                (ground_label, pal.style(C["muted"])),
                 (st.nasa_station, pal.style(NASA_WHITE)),
             ]
         )
@@ -4519,10 +5076,77 @@ def _nasa_telemetry_segments(st: State, width: int, pal: Palette, height: int = 
         spare = height - len(rows)
         if spare >= 4:
             rows.append([])
-            rows.append([("SIGNAL · S-BAND", pal.style(C["muted"]))])
+            rows.append([(t("S 波段信号"), pal.style(C["muted"]))])
             wave_h = min(16, spare - 2)
             rows.extend(_nasa_signal_rows(width, wave_h, st.nasa_tick, pal))
     return rows
+
+
+def _nasa_detail_segments(st: State, sat: NasaSatellite, width: int, pal: Palette):
+    width = max(10, width)
+    name = _nasa_satellite_name(sat)
+    kind = sat.kind_en if LANG == "en" else sat.kind_zh
+    operator = sat.operator_en if LANG == "en" else sat.operator_zh
+    status = sat.status_en if LANG == "en" else sat.status_zh
+    summary = sat.summary_en if LANG == "en" else sat.summary_zh
+    operator_label = t("运营方") + " "
+    rows = [
+        [(cut_text(name, width), pal.style(NASA_WHITE, bold=True))],
+        [
+            (t("编号") + " ", pal.style(C["muted"])),
+            (sat.norad, pal.style(NASA_WHITE)),
+            (" · " + kind, pal.style(NASA_CYAN)),
+        ],
+        [
+            (t("高度") + " ", pal.style(C["muted"])),
+            (f"{sat.altitude:.0f} km", pal.style(NASA_WHITE)),
+            ("  " + t("速度") + " ", pal.style(C["muted"])),
+            (f"{sat.velocity:.2f} km/s", pal.style(NASA_WHITE)),
+        ],
+        [
+            (t("倾角") + " ", pal.style(C["muted"])),
+            (f"{sat.inclination:.2f}°", pal.style(NASA_WHITE)),
+            ("  " + t("周期") + " ", pal.style(C["muted"])),
+            (f"{sat.period:.1f} min", pal.style(NASA_WHITE)),
+        ],
+        [
+            (operator_label, pal.style(C["muted"])),
+            (
+                cut_text(operator, max(1, width - text_width(operator_label))),
+                pal.style(NASA_WHITE),
+            ),
+        ],
+        [
+            (t("状态") + " ", pal.style(C["muted"])),
+            (status, pal.style(C["green"], bold=True)),
+        ],
+        [],
+    ]
+    for line in _nasa_wrap(summary, width):
+        rows.append([(line, pal.style(C["muted"]))])
+    return rows
+
+
+def _nasa_terminal_segments(st: State, width: int, pal: Palette, height: int = 0):
+    width = max(8, width)
+    height = max(1, height)
+    log_slots = max(0, height - 1)
+    logs = [str(line) for line in (st.nasa_log or [])[-log_slots:]] if log_slots else []
+    rows = [
+        [(cut_text(line, width), pal.style(NASA_DIM, dim=True))]
+        for line in logs
+    ]
+    while len(rows) < height - 1:
+        rows.append([])
+    cursor = "█" if (st.nasa_tick // 3) % 2 == 0 else " "
+    rows.append(
+        [
+            ("NASA> ", pal.style(NASA_CYAN, bold=True)),
+            (st.nasa_cmd, pal.style(NASA_WHITE)),
+            (cursor, pal.style(NASA_WHITE, bold=True)),
+        ]
+    )
+    return rows[:height]
 
 
 def _nasa_panel(title: str, width: int, height: int, pal: Palette, accent, rows):
@@ -4540,78 +5164,260 @@ def _nasa_panel(title: str, width: int, height: int, pal: Palette, accent, rows)
 
 
 def build_nasa_frame(st: State, pal: Palette, cols: int, rows: int, phase: float = 0.0):
-    """The visual LEO dashboard: an orbit viewport plus live telemetry gauges."""
+    """The visual LEO dashboard: orbit, satellite detail, telemetry and terminal."""
     width = min(max(cols - 1, 36), 110)
-    margin = " " * max(0, (cols - width) // 2)
+    margin_len = max(0, (cols - width) // 2)
+    margin = " " * margin_len
     header = _nasa_header(st, pal, width, rows)
     blank_after = 1 if rows >= 18 else 0
     main_h = max(4, rows - len(header) - 1 - blank_after)
     tick = st.nasa_tick
+    fleet = _nasa_active_fleet(st)
+    selected_sat = _nasa_selected_satellite(st)
+    selected = st.nasa_selected if selected_sat else -1
+    orbit_title = t("轨道视窗 · 点击卫星")
+    telemetry_title = t("遥测")
+    detail_title = t("卫星详情 · 点击空白返回")
+    terminal_title = t("命令行终端 · 输入 exit 退出")
+    orbit_inner_w = 0
+    orbit_inner_h = 0
+    orbit_hits = []
 
     if width >= 76 and main_h >= 9:
         left_w = max(40, min(width - 31, int(width * 0.60)))
         right_w = width - left_w - 1
+        orbit_inner_w = max(8, left_w - 6)
+        orbit_inner_h = max(3, main_h - 2)
+        orbit_rows, orbit_hits = _nasa_orbit_segments(
+            orbit_inner_w, orbit_inner_h, tick, pal, fleet, selected
+        )
         left = _nasa_panel(
-            "ORBITAL VIEW",
+            orbit_title,
             left_w,
             main_h,
             pal,
             NASA_BLUE,
-            _nasa_orbit_segments(left_w - 6, main_h - 2, tick, pal),
+            orbit_rows,
         )
-        right = _nasa_panel(
-            "TELEMETRY",
+        term_h = min(max(5, main_h // 3), 10, max(4, main_h - 5))
+        top_h = main_h - term_h
+        if selected_sat:
+            top_title = detail_title
+            top_content = _nasa_detail_segments(st, selected_sat, right_w - 6, pal)
+        else:
+            top_title = telemetry_title
+            top_content = _nasa_telemetry_segments(st, right_w - 6, pal, top_h - 2)
+        right_top = _nasa_panel(
+            top_title,
             right_w,
-            main_h,
+            top_h,
             pal,
             NASA_CYAN,
-            _nasa_telemetry_segments(st, right_w - 6, pal, main_h - 2),
+            top_content,
         )
+        right_term = _nasa_panel(
+            terminal_title,
+            right_w,
+            term_h,
+            pal,
+            C["green"],
+            _nasa_terminal_segments(st, right_w - 6, pal, term_h - 2),
+        )
+        right = right_top + right_term
         main = [left_line + " " + right_line for left_line, right_line in zip(left, right)]
     else:
-        orbit_h = max(2, min(main_h - 2, max(4, (main_h + 1) // 2)))
-        telemetry_h = main_h - orbit_h
+        term_h = min(max(5, main_h // 3), 8, max(4, main_h - 8))
+        remaining = main_h - term_h
+        telemetry_h = min(max(5, remaining // 2), max(4, remaining - 4))
+        orbit_h = remaining - telemetry_h
+        if orbit_h < 4:
+            orbit_h = 4
+            telemetry_h = max(4, remaining - orbit_h)
+        orbit_inner_w = max(8, width - 6)
+        orbit_inner_h = max(2, orbit_h - 2)
+        orbit_rows, orbit_hits = _nasa_orbit_segments(
+            orbit_inner_w, orbit_inner_h, tick, pal, fleet, selected
+        )
         main = _nasa_panel(
-            "ORBITAL VIEW",
+            orbit_title,
             width,
             orbit_h,
             pal,
             NASA_BLUE,
-            _nasa_orbit_segments(width - 6, orbit_h - 2, tick, pal),
+            orbit_rows,
         )
+        if selected_sat:
+            top_title = detail_title
+            top_content = _nasa_detail_segments(st, selected_sat, width - 6, pal)
+        else:
+            top_title = telemetry_title
+            top_content = _nasa_telemetry_segments(st, width - 6, pal, telemetry_h - 2)
         main += _nasa_panel(
-            "TELEMETRY",
+            top_title,
             width,
             telemetry_h,
             pal,
             NASA_CYAN,
-            _nasa_telemetry_segments(st, width - 6, pal, telemetry_h - 2),
+            top_content,
+        )
+        main += _nasa_panel(
+            terminal_title,
+            width,
+            term_h,
+            pal,
+            C["green"],
+            _nasa_terminal_segments(st, width - 6, pal, term_h - 2),
         )
 
     out = header + main
     if blank_after:
         out.append("")
     out.append(_nasa_footer(st, pal, width))
+    pad = 0
     if len(out) < rows:
         pad = (rows - len(out)) // 2
         out = [""] * pad + out
     out = out[:rows]
+
+    orbit_hits = [
+        hit for hit in orbit_hits if 0 <= hit[1] < orbit_inner_h
+    ]
+    base_row = pad + len(header) + 1
+    base_col = margin_len + 3
+    st.nasa_hits = [
+        (base_col + x, base_row + y, w, catalog_index)
+        for x, y, w, catalog_index in orbit_hits
+    ]
+    st.nasa_orbit_rect = (base_col, base_row, orbit_inner_w, orbit_inner_h)
     return [margin + line for line in out]
 
 
 def activate_nasa(st: State, plan: NasaLinkPlan | None = None, rng=None) -> None:
     rng = rng or random
     plan = plan or make_nasa_plan(rng)
+    primary = _nasa_satellite_index(plan.craft)
+    pool = [index for index in range(len(NASA_SATELLITES)) if index != primary]
+    if hasattr(rng, "shuffle"):
+        rng.shuffle(pool)
+    else:
+        random.shuffle(pool)
     st.moss = False
     st.nasa_login = False
     st.nasa = True
     st.nasa_pw = ""
     st.nasa_pw_error = ""
-    st.nasa_craft = plan.craft
+    st.nasa_craft = NASA_SATELLITES[primary].name
     st.nasa_station = plan.station
     st.nasa_session = plan.session
     st.nasa_message = rng.choice(NASA_MESSAGES)
     st.nasa_tick = 0
+    st.nasa_fleet = [primary] + pool[:6]
+    st.nasa_selected = -1
+    st.nasa_cmd = ""
+    st.nasa_log = [t("终端已连接 · 输入 exit 退出")]
+    st.nasa_hits = []
+    st.nasa_orbit_rect = (0, 0, 0, 0)
+
+
+def deactivate_nasa(st: State, pal: Palette) -> None:
+    """Leave the NASA console and restore the calculator backdrop."""
+    st.nasa = False
+    st.nasa_login = False
+    st.nasa_pw = ""
+    st.nasa_pw_error = ""
+    st.nasa_tick = 0
+    st.nasa_selected = -1
+    st.nasa_cmd = ""
+    st.nasa_log = []
+    st.nasa_hits = []
+    st.nasa_orbit_rect = (0, 0, 0, 0)
+    if st.nasa_backdrop is not None:
+        pal.backdrop = st.nasa_backdrop
+    st.nasa_backdrop = None
+
+
+def _handle_nasa_key(key: str | None, st: State) -> bool:
+    """Handle the bottom-right terminal; return True when told to exit."""
+    if key == "esc":
+        if st.nasa_selected >= 0:
+            st.nasa_selected = -1
+            st.nasa_log.append(t("已返回遥测"))
+            del st.nasa_log[:-40]
+        return False
+    if key == "enter":
+        raw = st.nasa_cmd.strip()
+        st.nasa_cmd = ""
+        if not raw:
+            return False
+        command = raw.lower()
+        if command in ("exit", "quit"):
+            return True
+        if command == "help":
+            st.nasa_log.append(
+                t("命令：exit 退出 · help 帮助 · status 状态 · clear 清屏")
+            )
+        elif command == "status":
+            sat = _nasa_selected_satellite(st) or _nasa_primary_satellite(st)
+            kind = sat.kind_en if LANG == "en" else sat.kind_zh
+            st.nasa_log.append(
+                tf("当前卫星：{name}", name=_nasa_satellite_name(sat))
+            )
+            st.nasa_log.append(
+                f"NORAD {sat.norad} · {kind} · {sat.altitude:.0f} km"
+            )
+        elif command == "clear":
+            st.nasa_log = []
+        else:
+            st.nasa_log.append(tf("未知命令：{cmd}", cmd=raw))
+        del st.nasa_log[:-40]
+        return False
+    if key == "backspace":
+        st.nasa_cmd = st.nasa_cmd[:-1]
+        return False
+    if (
+        key is not None
+        and len(key) == 1
+        and key.isprintable()
+        and not key.startswith("ctrl")
+    ):
+        if len(st.nasa_cmd) < 90:
+            st.nasa_cmd += key
+    return False
+
+
+def _handle_nasa_mouse(key: str, st: State) -> bool:
+    """Select a numbered satellite, or click empty orbit space to clear it."""
+    try:
+        _prefix, button, x, y, action = key.split(":")
+        button = int(button)
+        x = int(x)
+        y = int(y)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    if action != "press" or button != 0:
+        return False
+    for hit_x, hit_y, hit_w, catalog_index in st.nasa_hits:
+        if hit_x <= x < hit_x + hit_w and hit_y <= y < hit_y + 1:
+            st.nasa_selected = catalog_index
+            sat = NASA_SATELLITES[catalog_index]
+            st.nasa_log.append(
+                tf("已选择卫星：{name}", name=_nasa_satellite_name(sat))
+            )
+            del st.nasa_log[:-40]
+            return True
+    orbit_x, orbit_y, orbit_w, orbit_h = st.nasa_orbit_rect
+    if (
+        orbit_w > 0
+        and orbit_h > 0
+        and orbit_x <= x < orbit_x + orbit_w
+        and orbit_y <= y < orbit_y + orbit_h
+    ):
+        if st.nasa_selected >= 0:
+            st.nasa_selected = -1
+            st.nasa_log.append(t("已返回遥测"))
+            del st.nasa_log[:-40]
+        return True
+    return False
 
 
 def nasa_connect(
@@ -4651,7 +5457,7 @@ def nasa_start(st: State, pal: Palette, reader=None, rng=None) -> bool:
     st.nasa_pw_error = ""
     st.nasa_tick = 0
     reset_navigation(st)
-    previous_backdrop = pal.backdrop
+    st.nasa_backdrop = pal.backdrop
     pal.backdrop = NASA_BG
     sys.stdout.write("\x1b]0;NASA // ACCESS PORTAL\x07")
     sys.stdout.flush()
@@ -4671,14 +5477,16 @@ def nasa_start(st: State, pal: Palette, reader=None, rng=None) -> bool:
             st.nasa_pw = ""
             st.nasa_pw_error = ""
             st.nasa_tick = 0
-            pal.backdrop = previous_backdrop
+            if st.nasa_backdrop is not None:
+                pal.backdrop = st.nasa_backdrop
+            st.nasa_backdrop = None
             sys.stdout.write("\x1b]0;NEBULA CALC\x07")
             sys.stdout.flush()
             return False
         if key == "enter":
             if st.nasa_pw.strip().lower() == NASA_CODE:
                 break
-            st.nasa_pw_error = "ACCESS DENIED · CODE NOT RECOGNIZED"
+            st.nasa_pw_error = "拒绝访问 · 访问码无法识别"
             st.nasa_pw = ""
             st.nasa_tick += 1
             continue
@@ -5521,6 +6329,19 @@ def run_app(color: bool, persist: bool = True) -> int:
                 if st.nasa:
                     if key == "ctrl+c":
                         raise SystemExit
+                    if key and key.startswith("mouse:"):
+                        _handle_nasa_mouse(key, st)
+                        last_size = term_size()
+                        draw(st, pal)
+                        continue
+                    if key is not None and _handle_nasa_key(key, st):
+                        disable_mouse()
+                        deactivate_nasa(st, pal)
+                        sys.stdout.write("\x1b]0;NEBULA CALC\x07")
+                        sys.stdout.flush()
+                        last_size = term_size()
+                        draw(st, pal)
+                        continue
                     last_size = term_size()
                     draw(st, pal)
                     continue
@@ -5533,7 +6354,8 @@ def run_app(color: bool, persist: bool = True) -> int:
                 if key == "enter" and is_nasa_trigger(st.buffer):
                     st.buffer = ""
                     st.cursor = 0
-                    nasa_start(st, pal, reader)
+                    if nasa_start(st, pal, reader):
+                        enable_mouse()
                     last_size = term_size()
                     draw(st, pal)
                     continue
@@ -5585,6 +6407,7 @@ def run_app(color: bool, persist: bool = True) -> int:
     except (KeyboardInterrupt, EOFError, SystemExit):
         pass
     finally:
+        disable_mouse()
         if persist:
             save_session(st)
         sys.stdout.write(RESET + "\x1b]0;NEBULA CALC\x07\x1b[?7h\x1b[?25h\x1b[?1049l")

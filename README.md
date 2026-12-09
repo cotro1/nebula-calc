@@ -247,7 +247,7 @@ Type `nasa` (any case) and press `Enter`:
 
 - a NASA access portal opens over a twinkling star field, with the block wordmark, a mission-operator card and a masked access-code field; the access code is `nasa`;
 - a wrong code shows `ACCESS DENIED · CODE NOT RECOGNIZED` and keeps the portal open; `Esc` returns to the calculator and `^C` exits;
-- a short grant transition leads into a near-visual `LEO MISSION CONTROL`: an animated orbit viewport (Earth, orbit ring, moving spacecraft, stars) plus live altitude, velocity, signal, pass-progress, inclination and solar-current gauges, an S-band signal waterfall, ground-station / AOS–LOS data and one status line;
+- a short grant transition leads into a near-visual `LEO MISSION CONTROL`: an animated orbit viewport (Earth, several nested orbital tracks, spacecraft drifting slowly along them, stars) plus live altitude, velocity, signal, pass-progress, inclination and solar-current gauges, an S-band signal waterfall, ground-station / AOS–LOS data and one status line;
 - the state is memory-only: `^C` and a restart bring back the normal calculator.
 
 ## Implementation notes
@@ -295,7 +295,7 @@ cui-calculator/
 
 - The NASA easter egg now opens an access portal instead of logging in automatically; the masked access code is `nasa`, wrong codes are rejected in place, `Esc` returns and `^C` exits.
 - Replaced the MOSS-like staged handshake with a star-field portal, a NASA block wordmark and a short `ACCESS GRANTED` transition.
-- Rebuilt the console as a near-visual LEO dashboard: animated Earth/orbit viewport, moving spacecraft, altitude/velocity/signal/pass/inclination/solar gauges, an S-band waterfall and live ground-station AOS/LOS data.
+- Rebuilt the console as a near-visual LEO dashboard: animated Earth with several nested orbital tracks, spacecraft drifting slowly along separate lanes, altitude/velocity/signal/pass/inclination/solar gauges, an S-band waterfall and live ground-station AOS/LOS data.
 - NASA gate and console state remain memory-only and never enter the session file.
 - Two new tests (88 in total).
 

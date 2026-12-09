@@ -444,6 +444,9 @@ class SessionTests(unittest.TestCase):
         state.nasa_login = True
         state.nasa_pw = "secret"
         state.nasa_pw_error = "ACCESS DENIED"
+        state.nasa_selected = 3
+        state.nasa_cmd = "status"
+        state.nasa_log.append("private terminal line")
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "session.json")
             self.assertTrue(c.save_session(state, path))
@@ -458,6 +461,12 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(loaded.nasa_pw_error, "")
             self.assertEqual(loaded.nasa_message, "")
             self.assertEqual(loaded.nasa_session, "0x00000000")
+            self.assertEqual(loaded.nasa_fleet, [])
+            self.assertEqual(loaded.nasa_selected, -1)
+            self.assertEqual(loaded.nasa_cmd, "")
+            self.assertEqual(loaded.nasa_log, [])
+            self.assertEqual(loaded.nasa_hits, [])
+            self.assertEqual(loaded.nasa_orbit_rect, (0, 0, 0, 0))
 
 
 class MossTests(unittest.TestCase):
@@ -670,6 +679,10 @@ class MossTests(unittest.TestCase):
 class NasaTests(unittest.TestCase):
     """The NASA access gate and the visual LEO mission dashboard."""
 
+    def setUp(self):
+        c.set_lang("zh")
+        self.addCleanup(c.set_lang, "zh")
+
     def test_trigger_is_exact_and_case_insensitive(self):
         for text in ("nasa", "NASA", " Nasa ", "\tNASA\n"):
             self.assertTrue(c.is_nasa_trigger(text), text)
@@ -682,6 +695,8 @@ class NasaTests(unittest.TestCase):
         self.assertIn(plan.craft, c.NASA_CRAFT)
         self.assertIn(plan.station, c.NASA_STATIONS)
         self.assertRegex(plan.session, r"^0x[0-9A-F]{8}$")
+        self.assertGreaterEqual(len(c.NASA_SATELLITES), 12)
+        self.assertEqual(len(c.NASA_CRAFT), len(set(c.NASA_CRAFT)))
 
         state = c.State()
         c.activate_nasa(state, plan, rng)
@@ -694,6 +709,11 @@ class NasaTests(unittest.TestCase):
         self.assertIn(state.nasa_message, c.NASA_MESSAGES)
         self.assertEqual(state.nasa_pw, "")
         self.assertEqual(state.nasa_pw_error, "")
+        self.assertEqual(len(state.nasa_fleet), 7)
+        self.assertEqual(state.nasa_craft, c.NASA_SATELLITES[state.nasa_fleet[0]].name)
+        self.assertEqual(state.nasa_selected, -1)
+        self.assertEqual(state.nasa_cmd, "")
+        self.assertTrue(state.nasa_log)
 
     def test_access_gate_requires_the_nasa_code(self):
         palette = c.Palette(False)
@@ -704,10 +724,10 @@ class NasaTests(unittest.TestCase):
             for line in lines:
                 self.assertLessEqual(c.text_width(line), cols, (cols, rows))
             joined = "\n".join(lines)
-            self.assertIn("MISSION OPERATOR ACCESS", joined)
-            self.assertIn("ACCESS CODE", joined)
-            self.assertIn("HINT · THE AGENCY", joined)
-            self.assertIn("ENTER AUTHENTICATE", joined)
+            self.assertIn("任务操作员访问", joined)
+            self.assertIn("访问码", joined)
+            self.assertIn("提示 · 机构缩写", joined)
+            self.assertIn("回车认证", joined)
             self.assertNotIn("▰", joined)
             self.assertNotIn("550W", joined)
 
@@ -716,9 +736,9 @@ class NasaTests(unittest.TestCase):
         self.assertIn("••••", masked)
         self.assertNotIn("> nasa", masked)
 
-        state.nasa_pw_error = "ACCESS DENIED · CODE NOT RECOGNIZED"
+        state.nasa_pw_error = "拒绝访问 · 访问码无法识别"
         denied = "\n".join(c.nasa_gate_frame(state, palette, 110, 34, 7))
-        self.assertIn("ACCESS DENIED · CODE NOT RECOGNIZED", denied)
+        self.assertIn("拒绝访问 · 访问码无法识别", denied)
 
     def test_nasa_start_rejects_a_wrong_code_then_accepts_nasa(self):
         state = c.State()
@@ -751,7 +771,7 @@ class NasaTests(unittest.TestCase):
                     c.nasa_start(state, palette, reader=GateReader(), rng=random.Random(5))
                 )
 
-        self.assertIn("ACCESS DENIED · CODE NOT RECOGNIZED", seen_errors)
+        self.assertIn("拒绝访问 · 访问码无法识别", seen_errors)
         self.assertTrue(state.nasa)
         self.assertFalse(state.nasa_login)
         self.assertFalse(state.moss)
@@ -790,8 +810,8 @@ class NasaTests(unittest.TestCase):
                 for line in frame:
                     self.assertLessEqual(c.text_width(line), cols, (cols, rows, tick))
                 joined = "\n".join(frame)
-                self.assertIn("ACCESS GRANTED", joined)
-                self.assertIn("LEO CONSOLE ONLINE", joined)
+                self.assertIn("授权通过", joined)
+                self.assertIn("LEO 控制台已上线", joined)
                 self.assertIn("N A S A", joined)
 
     def test_visual_console_frames_fit_and_hide_the_calculator_panels(self):
@@ -802,7 +822,7 @@ class NasaTests(unittest.TestCase):
                 state.nasa_craft = "ISS"
                 state.nasa_station = "WHITE SANDS"
                 state.nasa_session = "0xDEADBEEF"
-                state.nasa_message = "ORBIT STABLE · GO FOR CONSOLE"
+                state.nasa_message = "轨道稳定 · 控制台就绪"
                 lines = c.build_frame(state, palette, cols, rows, 0.0)
                 self.assertLessEqual(len(lines), rows, (cols, rows))
                 for line in lines:
@@ -811,12 +831,88 @@ class NasaTests(unittest.TestCase):
                 self.assertNotIn("HISTORY", joined)
                 self.assertNotIn("EXPRESSION", joined)
                 self.assertNotIn("NASA://", joined)
-                self.assertIn("ORBITAL VIEW", joined)
-                self.assertIn("TELEMETRY", joined)
-                self.assertIn("ALT", joined)
-                self.assertIn("SIG", joined)
+                self.assertIn("轨道视窗", joined)
+                self.assertIn("点击卫星", joined)
+                self.assertIn("遥测", joined)
+                self.assertIn("高度", joined)
+                self.assertIn("信号", joined)
+                self.assertIn("命令行终端", joined)
+                self.assertIn("NASA> ", joined)
                 if cols >= 76:
-                    self.assertIn("EARTH", joined)
+                    self.assertIn("地球", joined)
+
+    def test_clicking_a_satellite_shows_details_and_blank_clears_it(self):
+        palette = c.Palette(False)
+        state = c.State(nasa=True)
+        c.activate_nasa(
+            state,
+            c.NasaLinkPlan("ISS", "WHITE SANDS", "0xABCDEF01"),
+            random.Random(2),
+        )
+        c.build_nasa_frame(state, palette, 110, 34, 0.0)
+        self.assertTrue(state.nasa_hits)
+        x, y, _width, catalog_index = state.nasa_hits[0]
+        self.assertTrue(c._handle_nasa_mouse(f"mouse:0:{x}:{y}:press", state))
+        self.assertEqual(state.nasa_selected, catalog_index)
+        self.assertTrue(any("已选择卫星" in line for line in state.nasa_log))
+
+        detail = "\n".join(c.build_nasa_frame(state, palette, 110, 34, 0.0))
+        self.assertIn("卫星详情", detail)
+        self.assertIn(c.NASA_SATELLITES[catalog_index].name_zh, detail)
+
+        hit_cells = {
+            (hit_x + offset, hit_y)
+            for hit_x, hit_y, hit_w, _index in state.nasa_hits
+            for offset in range(hit_w)
+        }
+        orbit_x, orbit_y, orbit_w, orbit_h = state.nasa_orbit_rect
+        blank = next(
+            (bx, by)
+            for by in range(orbit_y, orbit_y + orbit_h)
+            for bx in range(orbit_x, orbit_x + orbit_w)
+            if (bx, by) not in hit_cells
+        )
+        self.assertTrue(
+            c._handle_nasa_mouse(f"mouse:0:{blank[0]}:{blank[1]}:press", state)
+        )
+        self.assertEqual(state.nasa_selected, -1)
+
+    def test_terminal_accepts_commands_and_exits(self):
+        palette = c.Palette(False, backdrop=(9, 14, 26))
+        state = c.State(nasa=True)
+        c.activate_nasa(
+            state,
+            c.NasaLinkPlan("TERRA", "MADRID", "0x0BADF00D"),
+            random.Random(4),
+        )
+        state.nasa_backdrop = (9, 14, 26)
+        for key in "help":
+            self.assertFalse(c._handle_nasa_key(key, state))
+        self.assertFalse(c._handle_nasa_key("enter", state))
+        self.assertTrue(any("exit" in line for line in state.nasa_log))
+
+        for key in "status":
+            c._handle_nasa_key(key, state)
+        self.assertFalse(c._handle_nasa_key("enter", state))
+        self.assertTrue(any("当前卫星" in line for line in state.nasa_log))
+
+        for key in "exit":
+            self.assertFalse(c._handle_nasa_key(key, state))
+        self.assertTrue(c._handle_nasa_key("enter", state))
+        c.deactivate_nasa(state, palette)
+        self.assertFalse(state.nasa)
+        self.assertEqual(palette.backdrop, (9, 14, 26))
+        self.assertEqual(state.nasa_cmd, "")
+
+    def test_sgr_mouse_sequence_parser(self):
+        self.assertEqual(
+            c._parse_mouse_sequence(b"[<0;10;5M"), "mouse:0:9:4:press"
+        )
+        self.assertEqual(
+            c._parse_mouse_sequence(b"[<0;10;5m"), "mouse:0:9:4:release"
+        )
+        self.assertIsNone(c._parse_mouse_sequence(b"[A"))
+        self.assertIsNone(c._parse_mouse_sequence(b"[<x;1;2M"))
 
     def test_run_app_routes_the_nasa_trigger(self):
         activated = []
@@ -864,6 +960,8 @@ class NasaTests(unittest.TestCase):
             draw=lambda *args, **kwargs: None,
             save_session=lambda *args, **kwargs: True,
             enable_vt=lambda: None,
+            enable_mouse=lambda: None,
+            disable_mouse=lambda: None,
             term_size=lambda: (88, 30),
             nasa_start=fake_nasa_start,
         ):
@@ -1154,6 +1252,8 @@ class LanguageTests(unittest.TestCase):
         console_state.nasa_station = "WHITE SANDS"
         console_state.nasa_session = "0x12345678"
         console_state.nasa_message = "ORBIT STABLE · GO FOR CONSOLE"
+        console_state.nasa_log = [c.t("终端已连接 · 输入 exit 退出")]
+        console_state.nasa_selected = 0
         frames = [
             c.nasa_gate_frame(gate_state, palette, 100, 30, 5),
             c.nasa_grant_frame(100, 30, palette, plan, 5),
