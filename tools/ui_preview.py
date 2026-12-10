@@ -22,7 +22,7 @@ import main
 SHOTS = []
 
 
-def grab(name, delay=0.30):
+def grab(name, delay=0.85):
     def _do(_dt):
         path = Window.screenshot(f"{name}.png")
         print("SHOT", path, flush=True)
@@ -46,7 +46,7 @@ def build(app):
             root.settings.dismiss()
             root.session.set_buffer("sqrt(144)+sin(30)")
             root.refresh_entry()
-            grab(f"ui_{name}", 0.32)
+            grab(f"ui_{name}", 0.85)
         return _do
 
     def open_settings(_dt):
@@ -56,28 +56,28 @@ def build(app):
     def close_and_moss(_dt):
         root.settings.dismiss()
         root.open_moss()
-        grab("ui_moss", 4.60)
+        grab("ui_moss", 11.0)
 
     def sci_page(_dt):
-        root.moss.dismiss()
+        root.settings.dismiss()
         root.press("\x01page")
         root.session.set_buffer("asin(0.5)")
         root.refresh_entry()
-        grab("ui_sci", 0.30)
+        grab("ui_sci", 1.10)
 
     def finish(_dt):
         app.stop()
 
     steps = [
         (0.85, lambda _dt: (seed(), shot_skin("1_nebula", "nebula")(_dt))),
-        (1.75, shot_skin("2_hud", "hud")),
-        (2.65, shot_skin("3_frost", "frost")),
-        (3.55, shot_skin("4_day", "day")),
-        (4.45, lambda _dt: (root.apply_theme("nebula"), root.settings.dismiss())),
-        (4.95, open_settings),
-        (5.70, close_and_moss),
-        (10.55, sci_page),
-        (11.35, finish),
+        (2.30, shot_skin("2_hud", "hud")),
+        (3.75, shot_skin("3_frost", "frost")),
+        (5.20, shot_skin("4_day", "day")),
+        (6.65, lambda _dt: (root.apply_theme("nebula"), root.settings.dismiss())),
+        (7.20, open_settings),
+        (8.10, sci_page),
+        (9.30, close_and_moss),
+        (20.60, finish),
     ]
     for delay, fn in steps:
         Clock.schedule_once(fn, delay)

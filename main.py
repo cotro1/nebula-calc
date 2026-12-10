@@ -422,20 +422,47 @@ class RowLabel(Label):
             self.height = want
 
 
-class LogView(BoxLayout):
+class TopVeil(Widget):
+    """Soft edge at the top of the scrollback.
+
+    The log is pinned to its tail, so the first visible row is always half
+    scrolled out. Painting the page colour over the top few pixels turns that
+    hard cut into a fade instead of a sliced line of glyphs.
+    """
+
     def __init__(self, tk: dict, **kw):
-        kw.setdefault("orientation", "vertical")
+        kw.setdefault("size_hint", (1, None))
+        kw.setdefault("height", dp(30))
+        kw.setdefault("pos_hint", {"top": 1})
+        super().__init__(**kw)
+        with self.canvas:
+            self._c = Color(*rgba(tk["bg"], 1.0))
+            self._r = Rectangle(texture=_fade_texture(1.0, 0.0))
+        self.bind(pos=self._sync, size=self._sync)
+
+    def _sync(self, *_):
+        self._r.pos = self.pos
+        self._r.size = self.size
+
+
+class LogView(FloatLayout):
+    def __init__(self, tk: dict, **kw):
         kw.setdefault("size_hint_y", 1)
         super().__init__(**kw)
         self.tk = tk
         self.scroll = ScrollView(do_scroll_x=False, bar_width=dp(2),
                                  bar_color=rgba(tk["stroke"], 0.7),
-                                 bar_inactive_color=rgba(tk["stroke"], 0.25))
+                                 bar_inactive_color=rgba(tk["stroke"], 0.25),
+                                 size_hint=(1, 1), pos_hint={"x": 0, "y": 0})
         self.stack = BoxLayout(orientation="vertical", size_hint_y=None,
                                spacing=dp(1), padding=[0, dp(4), 0, dp(8)])
         self.stack.bind(minimum_height=self._sync_stack)
         self.scroll.add_widget(self.stack)
         self.add_widget(self.scroll)
+        # Only needed once the tail is pinned and a row is sliced at the edge.
+        self.veil = TopVeil(tk)
+        self.veil.opacity = 0
+        self.add_widget(self.veil)
         # When the keypad steps aside the log grows; it has to re-anchor.
         self.scroll.bind(height=self._repin)
         self._pin = None
@@ -462,10 +489,9 @@ class LogView(BoxLayout):
         if self.scroll.height < dp(40):
             return
         # Short logs hug the top; once they overflow, follow the tail.
-        if self.stack.height <= self.scroll.height + dp(2):
-            self.scroll.scroll_y = 1
-        else:
-            self.scroll.scroll_y = 0
+        overflow = self.stack.height > self.scroll.height + dp(2)
+        self.scroll.scroll_y = 0 if overflow else 1
+        self.veil.opacity = 1 if overflow else 0
 
     def clear(self):
         self.stack.clear_widgets()
