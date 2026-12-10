@@ -10,3 +10,5 @@
 *.ico binary
 *.png binary
 *.exe binary
+*.otf binary
+*.ttf binary

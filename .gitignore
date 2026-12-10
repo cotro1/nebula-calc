@@ -3,5 +3,11 @@ __pycache__/
 build/
 dist*/
 *.spec
+!buildozer.spec
 *.exe
 .DS_Store
+.buildozer/
+bin/
+ui_*.png
+_probe*.png
+tools/*.log

@@ -31,6 +31,10 @@ jobs:
         shell: bash
         run: python -m unittest -v test_calculator
 
+      - name: mobile core tests
+        shell: bash
+        run: python -m unittest -v test_mobile
+
       - name: demo renders without a TTY
         shell: bash
         run: python calculator.py --demo > demo.txt && wc -l demo.txt
@@ -139,10 +143,64 @@ jobs:
             dist/*.deb
           if-no-files-found: error
 
+  android:
+    name: android apk
+    needs: test
+    runs-on: ubuntu-latest
+    # First run downloads the SDK, NDK and CPython sources, then compiles them.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            git zip unzip openjdk-17-jdk-headless autoconf automake libtool \
+            pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 \
+            cmake libffi-dev libssl-dev
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install --upgrade buildozer "cython<3"
+
+      - name: cache buildozer (sdk, ndk, python-for-android)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.buildozer
+            ~/.cache/pip
+          key: buildozer-${{ runner.os }}-${{ hashFiles('buildozer.spec') }}
+          restore-keys: |
+            buildozer-${{ runner.os }}-
+
+      - name: build the apk
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          set -o pipefail
+          buildozer -v android debug 2>&1 | tail -160
+
+      - name: inspect the artifact
+        run: |
+          set -o pipefail
+          apk=$(ls bin/*.apk)
+          echo "--- $apk"
+          ls -lh "$apk"
+          unzip -l "$apk" | grep -E "libpython|libmain|assets/fonts" | head || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: bin/*.apk
+          if-no-files-found: error
+
   publish:
     name: publish release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

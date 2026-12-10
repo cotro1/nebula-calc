@@ -1,0 +1,36 @@
+[app]
+
+title = NEBULA CALC
+package.name = nebulacalc
+package.domain = cn.nebula
+
+# The Kivy entry point (main.py) sits at the repo root so it can import the very
+# same calculator.py the desktop build ships.
+source.dir = .
+source.include_exts = py,png,jpg,otf,ttf,json
+source.exclude_dirs = build,dist,dist_v111,__pycache__,.git,.github,tools,.buildozer,bin
+source.exclude_patterns = test_*.py,ui_*.png,_probe*.png,*.pyc
+
+version = 1.15
+
+# certifi matters: python-for-android ships no system CA store, and main.py
+# points SSL_CERT_FILE at it before the first HTTPS call to the model endpoint.
+requirements = python3,kivy==2.3.1,certifi
+
+icon.filename = %(source.dir)s/assets/icon_512.png
+orientation = portrait
+fullscreen = 1
+
+android.permissions = INTERNET
+android.api = 33
+android.minapi = 21
+android.ndk = 25b
+android.archs = arm64-v8a
+android.accept_sdk_license = True
+android.allow_backup = False
+
+p4a.bootstrap = sdl2
+
+[buildozer]
+log_level = 2
+warn_on_root = 1

@@ -94,9 +94,9 @@ python calculator.py --lang zh           # back to Chinese (default)
 
 Every user-visible string is written once, in Chinese, at its call site and passed through a translation table (`EN_TEXT` in `calculator.py`). That keeps the two languages structurally identical — layout, widths and behaviour can never drift apart — and adding a third language means adding one dictionary.
 
-## Prebuilt binaries (Windows / Linux / macOS)
+## Prebuilt binaries (Windows / Linux / macOS / Android)
 
-Every [release](https://github.com/cotro1/nebula-calc/releases) carries six single-file binaries plus a Debian package:
+Every [release](https://github.com/cotro1/nebula-calc/releases) carries eight single-file binaries plus a Debian package and an Android APK:
 
 | File | Platform | Default UI |
 | --- | --- | --- |
@@ -108,7 +108,8 @@ Every [release](https://github.com/cotro1/nebula-calc/releases) carries six sing
 | `NEBULA_CALC_EN-macos-arm64` | macOS Apple Silicon | English |
 | `NEBULA_CALC-macos-x86_64` | macOS Intel | Chinese |
 | `NEBULA_CALC_EN-macos-x86_64` | macOS Intel | English |
-| `nebula-calc_1.14_amd64.deb` | Debian / Ubuntu x86_64 | both |
+| `nebula-calc_1.15_amd64.deb` | Debian / Ubuntu x86_64 | both |
+| `nebulacalc-1.15-arm64-v8a-debug.apk` | Android 5.0+ arm64 | switchable in-app |
 
 Same program, different default language — `--lang zh` / `--lang en` still overrides any of them, and no Python installation is needed. The Windows binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*. The Linux and macOS binaries need the executable bit set after download:
 
@@ -150,9 +151,29 @@ cd nebula-calc
 
 On Darwin the installer skips the Linux `.desktop` entry and suggests a shell alias instead. Note that the `python3` shipped with the Command Line Tools is 3.9, while the program needs 3.10+ — `brew install python@3.12` is the quick fix. `pbcopy` / `pbpaste` come with the system, so `^V` paste and `F5` copy work out of the box; `⌘V` (the terminal's own paste) types into the prompt as well.
 
+### Android: install the APK
+
+The release's `nebulacalc-<version>-arm64-v8a-debug.apk` is a real Android app (Kivy on python-for-android) with a touch-first UI. The engine is still the same `calculator.py` — `mobile_core.py` only wraps it, so precedence, implicit multiplication, unit conversion, `ANS` and the angle mode match the desktop build exactly.
+
+```bash
+adb install -r nebulacalc-1.15-arm64-v8a-debug.apk
+```
+
+Without adb: copy the APK to the phone, tap it, and allow *install unknown apps* when prompted. It is debug-signed (easy to sideload, not meant for a store), needs Android 5.0+ on arm64.
+
+The screen is a dark terminal: title bar with the AI status dot, a scrollback pane, and a two-page keypad — `ƒx` flips to the scientific page (sin/cos/tan, ln/log/exp, `x²`, `n!`, `M+`/`MR`/`MC`). Tap the entry line to type a long expression with the system keyboard.
+
+The easter eggs and the AI channel survive, in a new body:
+
+- **`550w`** — not on the keypad, so type it via the entry line, or just tap the `550W` button in the title bar. Same handshake script (ROUTE → QL-7 → ID → ACL → LINK), same 20% chance of an ACL refusal. Once linked, the box at the bottom talks to MOSS directly.
+- **`?question`** — input starting with a question mark goes to the AI channel, e.g. `?how many days are left this month`.
+- **AI settings** — tap the dot (amber when unconfigured, green when set), fill `base` / `model` / `api key`, and use *save and test* to make one real request. The key lives in the app's private directory (`.../files/ai.json`) and never touches logs or the repo.
+
+Two things are missing compared with the terminal build: function plots (drawn as ASCII) and the NASA / A-share eggs. Both are character-grid performances that would not survive the port, so only 550W was rebuilt.
+
 ### Android: Termux
 
-There is no PyInstaller for Android, and a real APK would mean rewriting the UI on top of python-for-android + Kivy, so Android runs the same single `calculator.py` on Termux's CPython:
+If the device cannot install the APK (old architecture, or you just want a shell), Termux runs the same `calculator.py`:
 
 ```bash
 pkg update && pkg install python git termux-api   # termux-api provides the clipboard, optional
@@ -405,13 +426,20 @@ Type `stock` (also `a股` / `股市`, any case) and press `Enter`:
 cui-calculator/
 ├─ calculator.py        # everything, UI included (zh + en)
 ├─ test_calculator.py   # unittest suite, standard library only
+├─ main.py              # Android / touch entry point (Kivy)
+├─ mobile_core.py       # touch core: session, keypad, AI settings (no Kivy)
+├─ mobile_theme.py      # touch palette and typography
+├─ test_mobile.py       # touch-core test suite
+├─ buildozer.spec       # python-for-android packaging config
 ├─ build_exe.py         # builds both release binaries for the host OS
 ├─ build_deb.py         # packs the Linux binaries into a Debian .deb
 ├─ install.sh           # Linux / macOS per-user installer / uninstaller
 ├─ install-termux.sh    # Android (Termux) installer / uninstaller
+├─ assets/              # launcher icon + subset CJK font (OFL)
+├─ tools/               # font subsetting, icon rendering, desktop preview
 ├─ run-calculator.bat   # Windows launcher, Chinese UI
 ├─ run-calculator-en.bat# Windows launcher, English UI
-├─ .github/workflows/build.yml # CI: tests on four OS images, release on tag
+├─ .github/workflows/build.yml # CI: tests, APK build, release on tag
 ├─ LICENSE              # MIT
 ├─ README.md            # English
 └─ README.zh.md         # 简体中文
@@ -422,6 +450,16 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.15
+
+- **Android APK**: `main.py` + `mobile_core.py` + `mobile_theme.py` form a Kivy app that `buildozer.spec` turns into an `arm64-v8a` APK via python-for-android. A new `android` CI job ships it alongside the desktop binaries.
+- **One engine, two bodies**: `mobile_core.py` imports `calculator` and calls the same `calc()` / `normalize()` / `fmt_number()`. There is no second parser; `test_calculator` and `test_mobile` both run in CI so the two builds cannot drift.
+- **Touch-first UI**: dark terminal styling, a scrollback pane and a two-page keypad (basic / scientific). The entry line opens the system keyboard for long expressions. `ANS`, `±`, angle mode and `M+`/`MR`/`MC` all have keys.
+- **550W rebuilt for touch**: same handshake script and refusal odds, revealed with a typewriter; once linked the composer talks to MOSS over the same AI channel.
+- **Mobile AI settings**: `base` / `model` / `api key` with a *save and test* button that makes one real request. The key is stored in the app's private directory, never in logs.
+- **Font subsetting**: Noto Sans SC (OFL) cut down to GB2312 + maths symbols + icon ranges, 8.1 MB → 1.98 MB. Reproducible with `tools/make_font.py`; dropping `U+0020` while subsetting turns every space into a tofu box, which is noted in the script.
+- CI test count grew from 138 to 184.
 
 ### 1.14
 

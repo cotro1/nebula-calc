@@ -287,21 +287,28 @@ python -m unittest -v
 cui-calculator/
 ├─ calculator.py       # 全部逻辑（含 UI，中英双语）
 ├─ test_calculator.py  # 标准库 unittest 测试
+├─ main.py             # Android / 触屏版入口（Kivy）
+├─ mobile_core.py      # 触屏版内核：会话、键盘、AI 设置（不依赖 Kivy）
+├─ mobile_theme.py     # 触屏版配色与字体
+├─ test_mobile.py      # 触屏版测试
+├─ buildozer.spec      # python-for-android 打包配置
 ├─ build_exe.py        # 按当前系统构建中文/英文两个单文件程序
 ├─ build_deb.py        # 把 Linux 二进制打成 Debian 包 .deb
 ├─ install.sh          # Linux / macOS 用户级安装/卸载脚本
 ├─ install-termux.sh   # Android（Termux）安装/卸载脚本
+├─ assets/             # 图标 + 子集化中文字体（OFL）
+├─ tools/              # 字体子集化、图标生成、桌面 UI 预览
 ├─ run-calculator.bat  # Windows 启动器（调窗口、开 UTF-8）
 ├─ run-calculator-en.bat # Windows 启动器，英文界面
-├─ .github/workflows/build.yml # CI：四平台测试 + 打 tag 时自动发版
+├─ .github/workflows/build.yml # CI：四平台测试 + APK + 打 tag 时自动发版
 ├─ LICENSE             # MIT
 ├─ README.md           # English（仓库首页）
 └─ README.zh.md        # 简体中文
 ```
 
-## 可执行文件（Windows / Linux / macOS）
+## 可执行文件（Windows / Linux / macOS / Android）
 
-每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带六个单文件程序，外加一个 Debian 安装包：
+每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带八个单文件程序，外加一个 Debian 安装包和一个 Android APK：
 
 | 文件 | 平台 | 默认界面 |
 | --- | --- | --- |
@@ -313,7 +320,8 @@ cui-calculator/
 | `NEBULA_CALC_EN-macos-arm64` | macOS Apple Silicon | 英文 |
 | `NEBULA_CALC-macos-x86_64` | macOS Intel | 中文 |
 | `NEBULA_CALC_EN-macos-x86_64` | macOS Intel | 英文 |
-| `nebula-calc_1.14_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
+| `nebula-calc_1.15_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
+| `nebulacalc-1.15-arm64-v8a-debug.apk` | Android 5.0+ arm64 | 中英双语（App 内切换） |
 
 同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对每个二进制都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。Linux 和 macOS 的二进制下载后要先加执行权限：
 
@@ -355,9 +363,29 @@ cd nebula-calc
 
 脚本检测到 Darwin 时会跳过 Linux 的 `.desktop` 入口，改为提示加个别名。注意 macOS 自带的 `python3` 只有 3.9（Command Line Tools 版本），程序要求 3.10+，所以更省事的做法是先 `brew install python@3.12`；`pbcopy` / `pbpaste` 系统自带，`^V` 粘贴和 `F5` 复制结果开箱可用，`⌘V` 走终端自己的粘贴也能把内容打进输入框。
 
+### Android：安装 APK
+
+Release 里的 `nebulacalc-<版本>-arm64-v8a-debug.apk` 是原生安卓应用（Kivy + python-for-android），界面按触屏重做，算术内核仍是同一份 `calculator.py`——`mobile_core.py` 只做了一层包装，所以优先级、隐式乘号、单位换算、`ANS`、角度制跟桌面版逐位一致。
+
+```bash
+adb install -r nebulacalc-1.15-arm64-v8a-debug.apk
+```
+
+不用 adb 的话：把 APK 传到手机，点开安装，系统会提示「允许安装未知应用」，同意即可。这是 debug 签名（方便侧载，不上架商店），需要 Android 5.0+ 的 arm64 设备。
+
+界面是深色终端风：顶栏是 `NEBULA CALC` 与 AI 状态点，中间是滚动回放区，底部是两页键盘——`ƒx` 切到科学函数页（sin/cos/tan、ln/log/exp、`x²`、`n!`、`M+`/`MR`/`MC`）。点输入行可以用系统键盘直接打长表达式。
+
+彩蛋和 AI 都保留了，只是换了个身体：
+
+- **`550w`**：在键盘上敲不出来，先点输入行用系统键盘打，或者直接点顶栏的 `550W` 按钮。会走一遍同样的握手脚本（ROUTE → QL-7 → ID → ACL → LINK），2 成概率被权限矩阵拒绝。成功后可以在底部输入框里直接跟 MOSS 说话。
+- **`?问题`**：以问号开头的输入会走 AI 通道。例如 `?这个月还剩多少天`。
+- **AI 设置**：点顶栏的 ●（未配置时是琥珀色，配好变绿），填 `base` / `model` / `api key`，可以「保存并测试」。key 只写进应用私有目录（`.../files/ai.json`），不进日志、不进版本库。
+
+和终端版相比少了两样：函数图像（终端里是字符画）和 NASA / A股彩蛋。这两个是重度依赖字符网格的 ASCII 演出，手机上重做得不偿失，所以只保留了 550W。
+
 ### Android：Termux
 
-Android 上没有 PyInstaller（也打不出可用的 APK——那需要 python-for-android + Kivy 重写 UI），所以安卓端跑的是 Termux 里的 CPython，源就是同一份 `calculator.py`：
+如果设备装不了 APK（旧架构、或者你就是想在 shell 里跑），Termux 里跑的是同一份 `calculator.py`：
 
 ```bash
 pkg update && pkg install python git termux-api   # termux-api 管剪贴板，可选
@@ -463,6 +491,16 @@ MOSS > 复利口径下 100000×(1+0.15)³ ≈ 152087.5，三年收益约 52087.5
 - 按 `^C` 退出程序并重启后，普通计算器、历史框和原标题全部恢复；NASA 状态不会写入会话文件。
 
 ## 更新日志
+
+### 1.15
+
+- **新增 Android APK**：`main.py` + `mobile_core.py` + `mobile_theme.py` 是一个 Kivy 应用，`buildozer.spec` 交给 python-for-android 打成 `arm64-v8a` 的 APK。CI 里加了 `android` job，产物随 Release 一起发布，和桌面二进制并列。
+- **算术内核完全复用**：`mobile_core.py` 直接 `import calculator`，调用同一套 `calc()` / `normalize()` / `fmt_number()`，没有第二份解析器。测试用 `test_calculator` 与 `test_mobile` 双向跑通，防止两端漂移。
+- **界面为触屏重做**：深色终端风，滚动回放区 + 两页键盘（基础 / 科学），输入行可点开系统键盘打长表达式。`ANS`、`±`、角度制、`M+`/`MR`/`MC` 都在键盘上。
+- **550W 彩蛋按触屏重写**：同样的握手脚本与拒绝概率，打字机逐行揭示；连上之后可以在输入框里直接跟 MOSS 对话，用的是同一套 AI 通道。
+- **AI 通道有了移动端配置页**：填 `base` / `model` / `api key`，「保存并测试」会真发一次请求验证连通性。key 存应用私有目录，不进日志。
+- **字体子集化**：系统 Noto Sans SC（OFL）裁到 GB2312 全字集 + 数学符号 + 图标区，8.1 MB → 1.98 MB。`tools/make_font.py` 可复现；生成时若漏掉 `U+0020`，空格会全部渲染成方块——这条坑写进了脚本注释。
+- CI 测试项从 138 增加到 184。
 
 ### 1.14
 
