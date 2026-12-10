@@ -29,6 +29,12 @@ android.archs = arm64-v8a
 android.accept_sdk_license = True
 android.allow_backup = False
 
+# buildozer's build-tools probe takes the highest version listed by sdkmanager,
+# which in 2026 is a release candidate (38.0.0rc1) that the stable channel
+# refuses to install — leaving aidl missing and the build dead.  CI provisions a
+# pinned SDK instead, so every automatic update is turned off here.
+android.skip_update = True
+
 p4a.bootstrap = sdl2
 
 [buildozer]

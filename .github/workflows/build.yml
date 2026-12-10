@@ -176,6 +176,26 @@ jobs:
           restore-keys: |
             buildozer-${{ runner.os }}-
 
+      - name: provision a pinned android sdk
+        run: |
+          SDK="$HOME/.buildozer/android/platform/android-sdk"
+          if [ -x "$SDK/tools/bin/sdkmanager" ]; then
+            echo "sdk already provisioned (cache hit)"
+            exit 0
+          fi
+          mkdir -p "$SDK"
+          curl -sSL -o /tmp/cmdtools.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          rm -rf /tmp/cmdtools && mkdir -p /tmp/cmdtools
+          unzip -q /tmp/cmdtools.zip -d /tmp/cmdtools
+          # buildozer looks for $SDK/tools/bin/sdkmanager, not cmdline-tools/
+          mkdir -p "$SDK/tools"
+          cp -a /tmp/cmdtools/cmdline-tools/. "$SDK/tools/"
+          yes | "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" --licenses > /dev/null || true
+          "$SDK/tools/bin/sdkmanager" --sdk_root="$SDK" \
+            "platform-tools" "platforms;android-33" "build-tools;34.0.0"
+          ls "$SDK/build-tools/34.0.0/aidl"
+
       - name: build the apk
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
