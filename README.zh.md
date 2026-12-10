@@ -308,7 +308,7 @@ cui-calculator/
 
 ## 可执行文件（Windows / Linux / macOS / Android）
 
-每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带八个单文件程序，外加一个 Debian 安装包和一个 Android APK：
+每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带八个单文件程序，外加一个 Debian 安装包、一个正式签名的 Android APK，以及每种架构一张 macOS 磁盘映像：
 
 | 文件 | 平台 | 默认界面 |
 | --- | --- | --- |
@@ -320,8 +320,10 @@ cui-calculator/
 | `NEBULA_CALC_EN-macos-arm64` | macOS Apple Silicon | 英文 |
 | `NEBULA_CALC-macos-x86_64` | macOS Intel | 中文 |
 | `NEBULA_CALC_EN-macos-x86_64` | macOS Intel | 英文 |
-| `nebula-calc_1.16_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
-| `nebulacalc-1.16-arm64-v8a-debug.apk` | Android 5.0+ arm64 | 中英双语（App 内切换） |
+| `nebula-calc_1.17_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
+| `nebula-calc-1.17-arm64-v8a.apk` | Android 5.0+ arm64 | 中英双语（App 内切换） |
+| `NEBULA_CALC-1.17-macos-arm64.dmg` | macOS Apple Silicon | 中英双份 + 启动器 |
+| `NEBULA_CALC-1.17-macos-x86_64.dmg` | macOS Intel | 中英双份 + 启动器 |
 
 同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对每个二进制都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。Linux 和 macOS 的二进制下载后要先加执行权限：
 
@@ -338,10 +340,12 @@ xattr -d com.apple.quarantine NEBULA_CALC-macos-arm64
 
 想解封一次了事，就 `xattr -d com.apple.quarantine dist/*` 对自己拷过去的文件批量处理。Intel Mac 用 `-x86_64` 那两个，Apple Silicon 用 `-arm64` 那两个；跑错了会直接报 `bad CPU type`。
 
+在 Mac 上更省事的是直接下 `.dmg`：挂载后双击 `Run Nebula Calc.command`，它会自动挑当前机器能跑的那个二进制、清掉隔离标记、帮你把 Terminal 开起来。第一次打开可能还会被拦一次（右键 → 打开），压缩包里那份 `How to open.txt` 中英双语写了所有绕法。
+
 ### Debian / Ubuntu：装 deb 包
 
 ```bash
-sudo dpkg -i nebula-calc_1.16_amd64.deb
+sudo dpkg -i nebula-calc_1.17_amd64.deb
 nebula-calc          # 中文界面
 nebula-calc-en       # 英文界面
 sudo dpkg -r nebula-calc   # 卸载
@@ -351,9 +355,9 @@ sudo dpkg -r nebula-calc   # 卸载
 
 包里的二进制是在 CI 的 ubuntu runner 上用 PyInstaller 冻结的，`.deb` 本身由 `build_deb.py` 用纯 Python 手工组装（ar + tar，不依赖 `dpkg-deb`），所以构建机不需要任何 Debian 打包工具；CI 里会 `dpkg-deb --info` / `--contents` 检查结构，再 `dpkg -i` 真装一遍、跑 `nebula-calc --version` 和 `--demo`、最后 `dpkg -r` 卸掉。
 
-### macOS：从源码装
+### macOS：为什么不做 `.app`
 
-macOS 上没做 `.app` / `.dmg`（这程序就是终端界面，包一层 App 反而别扭），直接：
+`.dmg` 里装的是两个冻结好的二进制 + 每个语言一个 `.command` 启动器，不是 `.app` 包：这程序本身就是终端界面，包成 App 只是多一层窗口壳、一份二进制副本，还多一个会被拦的签名。从源码装更短：
 
 ```bash
 git clone https://github.com/cotro1/nebula-calc.git
@@ -365,13 +369,13 @@ cd nebula-calc
 
 ### Android：安装 APK
 
-Release 里的 `nebulacalc-<版本>-arm64-v8a-debug.apk` 是原生安卓应用（Kivy + python-for-android），界面按触屏重做，算术内核仍是同一份 `calculator.py`——`mobile_core.py` 只做了一层包装，所以优先级、隐式乘号、单位换算、`ANS`、角度制跟桌面版逐位一致。
+Release 里的 `nebula-calc-<版本>-arm64-v8a.apk` 是原生安卓应用（Kivy + python-for-android），界面按触屏重做，算术内核仍是同一份 `calculator.py`——`mobile_core.py` 只做了一层包装，所以优先级、隐式乘号、单位换算、`ANS`、角度制跟桌面版逐位一致。
 
 ```bash
-adb install -r nebulacalc-1.16-arm64-v8a-debug.apk
+adb install -r nebula-calc-1.17-arm64-v8a.apk
 ```
 
-不用 adb 的话：把 APK 传到手机，点开安装，系统会提示「允许安装未知应用」，同意即可。这是 debug 签名（方便侧载，不上架商店），需要 Android 5.0+ 的 arm64 设备。
+不用 adb 的话：把 APK 传到手机，点开安装，系统会提示「允许安装未知应用」，同意即可。签名用的是项目自己的 release 密钥（存在 CI secrets 里，不是每次重新生成的 debug 密钥），所以新版本能直接覆盖旧版本安装，Komi Store 这类商店也能就地推送更新。需要 Android 5.0+ 的 arm64 设备。
 
 界面是深色终端风：顶栏是 `NEBULA CALC` 与 AI 状态点，中间是滚动回放区，底部是两页键盘——`ƒx` 切到科学函数页（sin/cos/tan、ln/log/exp、`x²`、`n!`、`M+`/`MR`/`MC`）。
 
@@ -504,6 +508,12 @@ MOSS > 复利口径下 100000×(1+0.15)³ ≈ 152087.5，三年收益约 52087.5
 - 按 `^C` 退出程序并重启后，普通计算器、历史框和原标题全部恢复；NASA 状态不会写入会话文件。
 
 ## 更新日志
+
+### 1.17
+
+- **macOS 磁盘映像**：Release 里除了裸二进制，现在还有 `NEBULA_CALC-<版本>-macos-<架构>.dmg`——中英两版二进制、各一个 `.command` 启动器、一份中英双语的 `How to open.txt`，加应用图标。双击启动器即可：它自动挑当前机器能跑的二进制、清掉隔离标记、把 Terminal 开起来。不做 `.app` 包，因为这程序本身就是终端界面，包一层只是多了窗口壳和一个会被拦的签名。CI 会真的挂载每张镜像、重新列一遍内容物，残缺的 dmg 发不出去。
+- **APK 换成正式签名**：Android 构建从 `buildozer android debug` 改成 `android release`，用项目自己的 keystore（存在 CI secrets 里）签名。签名标识跨版本固定，意味着新版本能直接覆盖旧版本安装；会校验签名的商店（Komi Store 这类）也能就地推送更新，而不是让用户卸载重装。资产统一改名成 `nebula-calc-<版本>-arm64-v8a.apk`，上传前 CI 用 `apksigner --print-certs` 验一遍。
+- 桌面二进制、`.deb` 和程序本身除版本号外没有改动。
 
 ### 1.16
 

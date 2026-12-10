@@ -96,7 +96,7 @@ Every user-visible string is written once, in Chinese, at its call site and pass
 
 ## Prebuilt binaries (Windows / Linux / macOS / Android)
 
-Every [release](https://github.com/cotro1/nebula-calc/releases) carries eight single-file binaries plus a Debian package and an Android APK:
+Every [release](https://github.com/cotro1/nebula-calc/releases) carries eight single-file binaries plus a Debian package, a signed Android APK and a macOS disk image per architecture:
 
 | File | Platform | Default UI |
 | --- | --- | --- |
@@ -108,8 +108,10 @@ Every [release](https://github.com/cotro1/nebula-calc/releases) carries eight si
 | `NEBULA_CALC_EN-macos-arm64` | macOS Apple Silicon | English |
 | `NEBULA_CALC-macos-x86_64` | macOS Intel | Chinese |
 | `NEBULA_CALC_EN-macos-x86_64` | macOS Intel | English |
-| `nebula-calc_1.16_amd64.deb` | Debian / Ubuntu x86_64 | both |
-| `nebulacalc-1.16-arm64-v8a-debug.apk` | Android 5.0+ arm64 | switchable in-app |
+| `nebula-calc_1.17_amd64.deb` | Debian / Ubuntu x86_64 | both |
+| `nebula-calc-1.17-arm64-v8a.apk` | Android 5.0+ arm64 | switchable in-app |
+| `NEBULA_CALC-1.17-macos-arm64.dmg` | macOS Apple Silicon | both, with launchers |
+| `NEBULA_CALC-1.17-macos-x86_64.dmg` | macOS Intel | both, with launchers |
 
 Same program, different default language — `--lang zh` / `--lang en` still overrides any of them, and no Python installation is needed. The Windows binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*. The Linux and macOS binaries need the executable bit set after download:
 
@@ -124,12 +126,14 @@ macOS also quarantines anything downloaded, and these binaries are not notarised
 xattr -d com.apple.quarantine NEBULA_CALC-macos-arm64
 ```
 
+The `.dmg` is the easier route on a Mac: open it and double-click `Run Nebula Calc.command` — it picks the binary that matches your Mac, clears the quarantine flag and starts Terminal for you. The first launch may still be blocked once (*right-click → Open*); `How to open.txt` inside the image walks through it in both languages.
+
 Use the `-x86_64` pair on Intel Macs and the `-arm64` pair on Apple Silicon — the wrong one dies with `bad CPU type in executable`.
 
 ### Debian / Ubuntu: install the package
 
 ```bash
-sudo dpkg -i nebula-calc_1.16_amd64.deb
+sudo dpkg -i nebula-calc_1.17_amd64.deb
 nebula-calc          # Chinese UI
 nebula-calc-en       # English UI
 sudo dpkg -r nebula-calc   # uninstall
@@ -139,9 +143,9 @@ It installs `/usr/bin/nebula-calc` and `/usr/bin/nebula-calc-en`, a desktop entr
 
 The binaries inside are frozen by PyInstaller on the CI ubuntu runner, and the `.deb` itself is assembled by `build_deb.py` in plain Python (ar + tar, no `dpkg-deb` needed), so the build host needs no Debian packaging tools. CI checks the structure with `dpkg-deb --info` / `--contents`, then really installs it, runs `--version` and `--demo`, and removes it again.
 
-### macOS: from source
+### macOS: why there is no `.app`
 
-There is no `.app` or `.dmg` — the program *is* a terminal UI, and wrapping it in a bundle only adds friction:
+The `.dmg` holds the two frozen binaries and a `.command` launcher per language, not an `.app` bundle: the program *is* a terminal UI, so a bundle only adds a window shell, a second copy of the binary and another signature to break. From source it is shorter still:
 
 ```bash
 git clone https://github.com/cotro1/nebula-calc.git
@@ -153,13 +157,13 @@ On Darwin the installer skips the Linux `.desktop` entry and suggests a shell al
 
 ### Android: install the APK
 
-The release's `nebulacalc-<version>-arm64-v8a-debug.apk` is a real Android app (Kivy on python-for-android) with a touch-first UI. The engine is still the same `calculator.py` — `mobile_core.py` only wraps it, so precedence, implicit multiplication, unit conversion, `ANS` and the angle mode match the desktop build exactly.
+The release's `nebula-calc-<version>-arm64-v8a.apk` is a real Android app (Kivy on python-for-android) with a touch-first UI. The engine is still the same `calculator.py` — `mobile_core.py` only wraps it, so precedence, implicit multiplication, unit conversion, `ANS` and the angle mode match the desktop build exactly.
 
 ```bash
-adb install -r nebulacalc-1.16-arm64-v8a-debug.apk
+adb install -r nebula-calc-1.17-arm64-v8a.apk
 ```
 
-Without adb: copy the APK to the phone, tap it, and allow *install unknown apps* when prompted. It is debug-signed (easy to sideload, not meant for a store), needs Android 5.0+ on arm64.
+Without adb: copy the APK to the phone, tap it, and allow *install unknown apps* when prompted. It is signed with the project's own release key (kept in CI secrets, not a throwaway debug key), so the next version installs straight over the old one and store frontends like Komi Store can push updates in place. Needs Android 5.0+ on arm64.
 
 The screen is a dark terminal: title bar with the AI status dot, a scrollback pane, and a two-page keypad — `ƒx` flips to the scientific page (sin/cos/tan, ln/log/exp, `x²`, `n!`, `M+`/`MR`/`MC`).
 
@@ -463,6 +467,12 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.17
+
+- **macOS disk images**: releases now carry `NEBULA_CALC-<version>-macos-<arch>.dmg` next to the bare binaries — both language builds, a `.command` launcher for each, a bilingual `How to open.txt` and the app icon. Double-click the launcher: it picks the binary that matches the host, clears the quarantine flag and opens Terminal. No `.app` bundle — the program *is* a terminal UI, and a bundle would only add a window shell and a second signature to break. CI mounts each image and re-lists its contents, so a truncated dmg cannot reach a release.
+- **Signed release APKs**: the Android build is a real `release` build signed with the project keystore (kept in CI secrets) instead of `buildozer android debug`. One stable signing identity across versions means an update installs over the previous build, and store frontends that verify signing keys (Komi Store and friends) can offer in-place updates instead of asking for a reinstall. The asset ships as `nebula-calc-<version>-arm64-v8a.apk`, and CI checks it with `apksigner --print-certs` before uploading.
+- Desktop binaries, the `.deb` and the app itself are unchanged apart from the version bump.
 
 ### 1.16
 

@@ -1,0 +1,56 @@
+NEBULA CALC · macOS
+===================
+
+这个 DMG 里是什么 / What is in this DMG
+
+  Run Nebula Calc.command        双击启动，中文界面
+  Run Nebula Calc (EN).command   双击启动，英文界面
+  NEBULA_CALC-macos-<arch>       中文版可执行文件（终端程序）
+  NEBULA_CALC_EN-macos-<arch>    英文版可执行文件
+
+  <arch> 是 arm64（Apple Silicon，M1/M2/M3/M4）或 x86_64（Intel）。
+  两个二进制都装进来了，启动器会自动挑当前机器能跑的那个；
+  也可以手动 ./NEBULA_CALC-macos-arm64 直接运行。
+
+
+第一次打开被系统拦住 / First launch is blocked
+-----------------------------------------------
+
+免费分发、没有 Apple 开发者签名和公证，所以 macOS 会拦一次。任选一种：
+
+  1) 右键点 Run Nebula Calc.command → 选“打开” → 再点“打开”
+  2) 系统设置 → 隐私与安全性 → 底部“仍要打开”
+  3) 终端里一次性去掉隔离标记：
+
+       cd ~/Downloads          # 换成你实际放它的目录
+       xattr -dr com.apple.quarantine "Run Nebula Calc.command"
+       xattr -dr com.apple.quarantine "Run Nebula Calc (EN).command"
+
+  只想跑二进制、不想要启动器的话：
+
+       chmod +x NEBULA_CALC-macos-arm64
+       xattr -d com.apple.quarantine NEBULA_CALC-macos-arm64
+       ./NEBULA_CALC-macos-arm64
+
+
+装成命令 / Install as a command
+-------------------------------
+
+       mkdir -p ~/bin
+       cp NEBULA_CALC-macos-arm64 ~/bin/nebula-calc
+       chmod +x ~/bin/nebula-calc
+       echo 'export PATH="$HOME/bin:$PATH"' >> ~/.zshrc
+
+  之后在任意终端：nebula-calc "2*(3+4)"、nebula-calc --demo
+
+
+说明 / Notes
+------------
+
+  * 它是终端界面程序（TUI），不是一个 .app 窗口。启动器会在 Terminal 里开。
+  * 首次启动慢 2–3 秒：单文件包要先解压到临时目录，正常现象。
+  * --lang zh / --lang en 可随时切语言，两个二进制内容一样。
+  * 选中文字复制、粘贴用系统自带的 pbcopy / pbpaste，开箱即用。
+  * 卸载：删掉这些文件就行，不写任何系统目录、不留后台服务。
+
+NEBULA CALC 1.17 · MIT · https://github.com/cotro1/nebula-calc

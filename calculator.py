@@ -27,7 +27,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.16"
+VERSION = "1.17"
 
 # --------------------------------------------------------------------------
 # terminal plumbing

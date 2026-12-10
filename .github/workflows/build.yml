@@ -109,6 +109,11 @@ jobs:
             "./$f" "1+1"
           done
 
+      - name: package a .dmg (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: ./packaging/macos/build_dmg.sh
+
       - name: build the .deb
         if: runner.os == 'Linux'
         run: python build_deb.py
@@ -200,20 +205,49 @@ jobs:
             "platform-tools" "platforms;android-33" "build-tools;34.0.0"
           ls "$SDK/build-tools/34.0.0/aidl"
 
+      - name: restore the signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 is not set — a release APK must be signed"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/nebula-release.jks"
+          test -s "$RUNNER_TEMP/nebula-release.jks"
+          echo "keystore restored: $(wc -c < "$RUNNER_TEMP/nebula-release.jks") bytes"
+
       - name: build the apk
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+          # p4a reads these to sign the release build.  Fixing the key here is
+          # what makes every future release updatable in place instead of
+          # depending on whatever debug keystore a fresh runner happens to mint.
+          P4A_RELEASE_KEYSTORE: ${{ runner.temp }}/nebula-release.jks
+          P4A_RELEASE_KEYSTORE_PASSWD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          P4A_RELEASE_KEYALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          P4A_RELEASE_KEYALIAS_PASSWD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          buildozer -v android debug 2>&1 | tail -160
+          buildozer -v android release 2>&1 | tail -160
 
       - name: inspect the artifact
         run: |
           set -o pipefail
-          apk=$(ls bin/*.apk)
-          echo "--- $apk"
-          ls -lh "$apk"
-          unzip -l "$apk" | grep -E "libpython|libmain|assets/fonts" | head || true
+          version=$(sed -n 's/^version *= *//p' buildozer.spec | tr -d '\r')
+          apk=$(ls bin/*.apk | head -1)
+          # buildozer names release builds <pkg>-<version>-<arch>-release.apk;
+          # publish one clean, predictable name instead.
+          final="bin/nebula-calc-$version-arm64-v8a.apk"
+          mv "$apk" "$final"
+          echo "--- $final"
+          ls -lh "$final"
+          unzip -l "$final" | grep -E "libpython|libmain|assets/fonts" | head || true
+          apksigner=$(ls "$HOME"/.buildozer/android/platform/android-sdk/build-tools/*/apksigner 2>/dev/null | head -1)
+          if [ -n "$apksigner" ]; then
+            # Proves the APK carries the project key, not a per-run debug one.
+            "$apksigner" verify --print-certs "$final" | head -6
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
