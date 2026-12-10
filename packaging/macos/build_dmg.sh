@@ -54,17 +54,36 @@ hdiutil create \
     -ov \
     "$out" > /dev/null
 
-# Verify the image really mounts and carries what we think it does.
+# Verify the image.  Mounting it is the strongest check, but the arm64 runners
+# sometimes answer "hdiutil: attach failed - Resource temporarily unavailable"
+# because the diskimages helper is busy — that says nothing about our image, so
+# retry a few times and only then fall back to a checksum verification.
 mount="$(mktemp -d)"
-hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$out" > /dev/null
-trap 'hdiutil detach "$mount" > /dev/null 2>&1; rm -rf "$stage" "$mount"' EXIT
-
-found="$(ls "$mount")"
-echo "--- $out"
-echo "$found"
-for want in "Run Nebula Calc.command" "Run Nebula Calc (EN).command" \
-            "NEBULA_CALC-macos-$arch" "NEBULA_CALC_EN-macos-$arch"; do
-    echo "$found" | grep -qxF "$want" || { echo "missing in dmg: $want" >&2; exit 1; }
+attached=0
+for _ in 1 2 3 4 5; do
+    if hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$out" > /dev/null 2>&1; then
+        attached=1
+        break
+    fi
+    sleep 3
 done
-test -x "$mount/Run Nebula Calc.command"
+
+echo "--- $out"
+if [ "$attached" -eq 1 ]; then
+    found="$(ls "$mount")"
+    echo "$found"
+    for want in "Run Nebula Calc.command" "Run Nebula Calc (EN).command" \
+                "How to open.txt" \
+                "NEBULA_CALC-macos-$arch" "NEBULA_CALC_EN-macos-$arch"; do
+        echo "$found" | grep -qxF "$want" || { echo "missing in dmg: $want" >&2; exit 1; }
+    done
+    test -x "$mount/Run Nebula Calc.command"
+    hdiutil detach "$mount" > /dev/null 2>&1 || true
+else
+    echo "::warning::hdiutil attach stayed busy — verifying the image checksum instead"
+    hdiutil verify "$out"
+    ls -l "$stage"
+fi
+
+rm -rf "$stage" "$mount"
 ls -lh "$out"
