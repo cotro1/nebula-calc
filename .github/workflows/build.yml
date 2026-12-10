@@ -161,10 +161,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             git zip unzip openjdk-17-jdk-headless autoconf automake libtool \
-            pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 \
+            libtool-bin libltdl-dev m4 gettext pkg-config \
+            zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 \
             cmake libffi-dev libssl-dev
           python -m pip install --upgrade pip setuptools wheel
           python -m pip install --upgrade buildozer "cython<3"
+          # libtool's m4 macros live here; autoreconf needs them on ACLOCAL_PATH
+          # or configure.ac dies with "possibly undefined macro: LT_SYS_SYMBOL_USCORE".
+          echo "ACLOCAL_PATH=/usr/share/aclocal" >> "$GITHUB_ENV"
 
       - name: cache buildozer (sdk, ndk, python-for-android)
         uses: actions/cache@v4
