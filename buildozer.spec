@@ -11,7 +11,7 @@ source.include_exts = py,png,jpg,otf,ttf,json
 source.exclude_dirs = build,dist,dist_v111,__pycache__,.git,.github,tools,.buildozer,bin
 source.exclude_patterns = test_*.py,ui_*.png,_probe*.png,*.pyc
 
-version = 1.15
+version = 1.16
 
 # certifi matters: python-for-android ships no system CA store, and main.py
 # points SSL_CERT_FILE at it before the first HTTPS call to the model endpoint.

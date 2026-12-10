@@ -9,6 +9,7 @@ desktop checkout can both exercise the rules that the phone depends on.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import shutil
@@ -319,6 +320,64 @@ class ThemeMarkup(unittest.TestCase):
     def test_font_is_bundled(self):
         self.assertTrue(os.path.exists(theme.font_path()), "assets/fonts/NebulaSans.otf missing")
         self.assertGreater(os.path.getsize(theme.font_path()), 200_000)
+
+    def test_bold_face_is_bundled(self):
+        """The visual hierarchy depends on a real bold, not a faux one."""
+        self.assertTrue(os.path.exists(theme.font_path_bold()),
+                        "assets/fonts/NebulaSans-Bold.otf missing")
+        self.assertGreater(os.path.getsize(theme.font_path_bold()), 200_000)
+
+
+class ThemeTokens(unittest.TestCase):
+    REQUIRED = {
+        "label", "note", "dark", "bg", "bg2", "surface", "surface_hi", "stroke",
+        "text", "muted", "dim", "accent", "accent2", "on_accent",
+        "key", "key_text", "key_op", "key_op_text", "key_fn", "key_fn_text",
+        "key_eq", "key_eq_text", "green", "amber", "red", "violet",
+        "radius", "radius_card", "gap",
+        "shadow", "glow", "grid", "scan", "glass",
+    }
+
+    def test_every_theme_is_complete(self):
+        for name in theme.theme_names():
+            tk = theme.theme(name)
+            self.assertEqual(self.REQUIRED - set(tk), set(), f"{name} is missing tokens")
+
+    def test_keycap_tiers_stay_distinct(self):
+        """Number, operator and function keys must not collapse into one grey."""
+        for name in theme.theme_names():
+            tk = theme.theme(name)
+            fills = [tuple(tk[k]) for k in ("key", "key_op", "key_fn")]
+            self.assertEqual(len(set(fills)), 3, f"{name}: keycap tiers look alike")
+
+    def test_theme_switching_round_trips(self):
+        before = theme.current_name()
+        try:
+            for name in theme.theme_names():
+                self.assertTrue(theme.set_theme(name))
+                self.assertEqual(theme.current_name(), name)
+            self.assertFalse(theme.set_theme("no-such-skin"))
+            self.assertEqual(theme.current_name(), theme.theme_names()[-1])
+        finally:
+            theme.set_theme(before)
+
+
+class TranslationCoverage(unittest.TestCase):
+    """An English build must not leak Chinese UI text."""
+
+    def _literals(self):
+        import re
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "main.py")
+        with io.open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        found = re.findall(r't\("((?:[^"\\]|\\.)*)"\)', source)
+        return [s.encode().decode("unicode_escape") if "\\" in s else s for s in found]
+
+    def test_every_mobile_string_has_english(self):
+        missing = [s for s in self._literals()
+                   if any("\u4e00" <= ch <= "\u9fff" for ch in s)
+                   and s not in engine.EN_TEXT]
+        self.assertEqual(missing, [], f"untranslated: {missing}")
 
 
 if __name__ == "__main__":

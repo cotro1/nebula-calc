@@ -27,7 +27,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.15"
+VERSION = "1.16"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -322,6 +322,37 @@ EN_TEXT = {
     "下一次过境窗口 00:42:17": "NEXT PASS WINDOW 00:42:17",
     "近地网络已捕获卫星": "NEAR-EARTH NETWORK HAS THE BIRD",
     "Ku 波段下行链路锁定": "Ku-BAND DOWNLINK LOCKED",
+
+    # --- mobile shell ---
+    "移动终端": "MOBILE TERMINAL",
+    "点输入行调出系统键盘；下方键盘也可直接按。": "Tap the entry line for your own keyboard; the pad below works too.",
+    "说 550w 连接 550W；说 ?问题 直接问 MOSS。": "Say 550w to reach 550W; say ?question to ask MOSS.",
+    "AI 通道未配置 · 点右上 ● 填入 key 后可用 MOSS 对话。": "AI channel unset · tap the dot, add a key, then MOSS can answer.",
+    "AI 通道 · MOSS UPLINK": "AI CHANNEL · MOSS UPLINK",
+    "MOSS 正在推演…": "MOSS is thinking…",
+    "向 MOSS 提问…": "Ask MOSS…",
+    "发送": "SEND",
+    "设置": "Settings",
+    "外观 · 主题": "Appearance · theme",
+    "语言": "Language",
+    "端点": "Endpoint",
+    "模型": "Model",
+    "key 只保存在本机应用私有目录，不进任何日志。\n"
+    "任意 OpenAI 兼容端点均可：改 base 与 model 即可。": "The key stays in this app's private folder, never in any log.\n"
+    "Any OpenAI-compatible endpoint works: change base and model.",
+    "保存并测试": "Save & test",
+    "仅保存": "Save only",
+    "已保存": "Saved",
+    "已保存 · 正在测试": "Saved · testing",
+    "测试通过": "Test passed",
+    "测试失败": "Test failed",
+    "key 为空，测试已跳过": "Key is empty, test skipped",
+    "写入失败，检查存储权限": "Write failed, check storage permission",
+    "已连接 · key {mask}": "Linked · key {mask}",
+    "未配置 · 填入 key 后 550W 才能应答": "Unset · add a key and 550W can reply",
+    "未配置 AI 通道 · 返回后在设置里填入 key": "No AI channel · add a key in settings",
+    "握手被权限矩阵拒绝，稍后可再次连接。": "Handshake refused by the ACL. Try again shortly.",
+    "输入表达式": "Enter expression",
 }
 
 

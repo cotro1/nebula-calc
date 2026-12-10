@@ -53,11 +53,21 @@ def charset() -> set[str]:
     return set(c for c in chars if ord(c) >= 0x20)
 
 
+OUTPUTS = {
+    "regular": os.path.join("assets", "fonts", "NebulaSans.otf"),
+    "bold": os.path.join("assets", "fonts", "NebulaSans-Bold.otf"),
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Subset a CJK font for the APK")
     ap.add_argument("--source", required=True, help="input .otf/.ttf")
-    ap.add_argument("--output", default=os.path.join("assets", "fonts", "NebulaSans.otf"))
+    ap.add_argument("--style", choices=sorted(OUTPUTS), default="regular",
+                    help="which weight to emit")
+    ap.add_argument("--output", default=None, help="override the output path")
     args = ap.parse_args(argv)
+    if args.output is None:
+        args.output = OUTPUTS[args.style]
 
     try:
         from fontTools import subset

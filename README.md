@@ -108,8 +108,8 @@ Every [release](https://github.com/cotro1/nebula-calc/releases) carries eight si
 | `NEBULA_CALC_EN-macos-arm64` | macOS Apple Silicon | English |
 | `NEBULA_CALC-macos-x86_64` | macOS Intel | Chinese |
 | `NEBULA_CALC_EN-macos-x86_64` | macOS Intel | English |
-| `nebula-calc_1.15_amd64.deb` | Debian / Ubuntu x86_64 | both |
-| `nebulacalc-1.15-arm64-v8a-debug.apk` | Android 5.0+ arm64 | switchable in-app |
+| `nebula-calc_1.16_amd64.deb` | Debian / Ubuntu x86_64 | both |
+| `nebulacalc-1.16-arm64-v8a-debug.apk` | Android 5.0+ arm64 | switchable in-app |
 
 Same program, different default language — `--lang zh` / `--lang en` still overrides any of them, and no Python installation is needed. The Windows binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*. The Linux and macOS binaries need the executable bit set after download:
 
@@ -129,7 +129,7 @@ Use the `-x86_64` pair on Intel Macs and the `-arm64` pair on Apple Silicon — 
 ### Debian / Ubuntu: install the package
 
 ```bash
-sudo dpkg -i nebula-calc_1.14_amd64.deb
+sudo dpkg -i nebula-calc_1.16_amd64.deb
 nebula-calc          # Chinese UI
 nebula-calc-en       # English UI
 sudo dpkg -r nebula-calc   # uninstall
@@ -156,12 +156,25 @@ On Darwin the installer skips the Linux `.desktop` entry and suggests a shell al
 The release's `nebulacalc-<version>-arm64-v8a-debug.apk` is a real Android app (Kivy on python-for-android) with a touch-first UI. The engine is still the same `calculator.py` — `mobile_core.py` only wraps it, so precedence, implicit multiplication, unit conversion, `ANS` and the angle mode match the desktop build exactly.
 
 ```bash
-adb install -r nebulacalc-1.15-arm64-v8a-debug.apk
+adb install -r nebulacalc-1.16-arm64-v8a-debug.apk
 ```
 
 Without adb: copy the APK to the phone, tap it, and allow *install unknown apps* when prompted. It is debug-signed (easy to sideload, not meant for a store), needs Android 5.0+ on arm64.
 
-The screen is a dark terminal: title bar with the AI status dot, a scrollback pane, and a two-page keypad — `ƒx` flips to the scientific page (sin/cos/tan, ln/log/exp, `x²`, `n!`, `M+`/`MR`/`MC`). Tap the entry line to type a long expression with the system keyboard.
+The screen is a dark terminal: title bar with the AI status dot, a scrollback pane, and a two-page keypad — `ƒx` flips to the scientific page (sin/cos/tan, ln/log/exp, `x²`, `n!`, `M+`/`MR`/`MC`).
+
+The line above the result panel **is an input field**: tap it and the phone's own keyboard comes up — your IME, your layout, your suggestions — and every character lands in the same session buffer, with the live result updating underneath. While the system keyboard is up the in-app keypad steps aside and the log gets the full height; tapping elsewhere brings it back. The keycaps stay as a faster path for arithmetic, and both write the same buffer.
+
+Pick one of four skins at the top of the settings sheet, applied the moment you tap:
+
+| Skin | Look |
+| --- | --- |
+| `NEBULA` | modern minimal dark, one accent colour |
+| `HUD` | sci-fi instrument panel: grid, scanlines, glowing edges |
+| `FROST` | frosted glass: background bokeh, translucent layers, big radii |
+| `DAY` | light minimal, white keys and soft shadows |
+
+The choice is written to `prefs.json` and survives a restart.
 
 The easter eggs and the AI channel survive, in a new body:
 
@@ -450,6 +463,15 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.16
+
+- **The entry line now uses the system keyboard**: that row above the result panel used to be plain text with no tap target at all. It is a real `TextInput` now — one tap brings up the phone's keyboard, with your IME, your layout and your suggestions; every character it produces goes straight into the session buffer and the preview result follows. The drawn keypad still works and writes the same buffer. While the system keyboard is up the keypad collapses and the log takes the whole screen; blur restores it.
+- **Four skins**: `NEBULA` (modern minimal dark), `HUD` (grid, scanlines, glowing edges), `FROST` (background bokeh, translucent layers) and `DAY` (light minimal). The swatches at the top of the settings sheet rebuild the UI on tap and the choice persists in `prefs.json`.
+- **A real bold face**: the bundled subset went from one weight to two (Regular / Bold); titles and results use 700, body copy 400, so hierarchy no longer relies on font size alone. `tools/make_font.py` takes `--style regular|bold`.
+- **Three keycap tiers**: number, operator and function keys now differ in both fill and ink; the equals key gets its own 26sp size; the result sits in its own card instead of floating on the backdrop.
+- **22 missing English strings** for the mobile shell, plus a scan test: every `t("中文")` literal in `main.py` must exist in `EN_TEXT`, so an English build cannot leak Chinese.
+- Test count grew from 184 to 189.
 
 ### 1.15
 

@@ -320,8 +320,8 @@ cui-calculator/
 | `NEBULA_CALC_EN-macos-arm64` | macOS Apple Silicon | 英文 |
 | `NEBULA_CALC-macos-x86_64` | macOS Intel | 中文 |
 | `NEBULA_CALC_EN-macos-x86_64` | macOS Intel | 英文 |
-| `nebula-calc_1.15_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
-| `nebulacalc-1.15-arm64-v8a-debug.apk` | Android 5.0+ arm64 | 中英双语（App 内切换） |
+| `nebula-calc_1.16_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
+| `nebulacalc-1.16-arm64-v8a-debug.apk` | Android 5.0+ arm64 | 中英双语（App 内切换） |
 
 同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对每个二进制都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。Linux 和 macOS 的二进制下载后要先加执行权限：
 
@@ -341,7 +341,7 @@ xattr -d com.apple.quarantine NEBULA_CALC-macos-arm64
 ### Debian / Ubuntu：装 deb 包
 
 ```bash
-sudo dpkg -i nebula-calc_1.14_amd64.deb
+sudo dpkg -i nebula-calc_1.16_amd64.deb
 nebula-calc          # 中文界面
 nebula-calc-en       # 英文界面
 sudo dpkg -r nebula-calc   # 卸载
@@ -368,12 +368,25 @@ cd nebula-calc
 Release 里的 `nebulacalc-<版本>-arm64-v8a-debug.apk` 是原生安卓应用（Kivy + python-for-android），界面按触屏重做，算术内核仍是同一份 `calculator.py`——`mobile_core.py` 只做了一层包装，所以优先级、隐式乘号、单位换算、`ANS`、角度制跟桌面版逐位一致。
 
 ```bash
-adb install -r nebulacalc-1.15-arm64-v8a-debug.apk
+adb install -r nebulacalc-1.16-arm64-v8a-debug.apk
 ```
 
 不用 adb 的话：把 APK 传到手机，点开安装，系统会提示「允许安装未知应用」，同意即可。这是 debug 签名（方便侧载，不上架商店），需要 Android 5.0+ 的 arm64 设备。
 
-界面是深色终端风：顶栏是 `NEBULA CALC` 与 AI 状态点，中间是滚动回放区，底部是两页键盘——`ƒx` 切到科学函数页（sin/cos/tan、ln/log/exp、`x²`、`n!`、`M+`/`MR`/`MC`）。点输入行可以用系统键盘直接打长表达式。
+界面是深色终端风：顶栏是 `NEBULA CALC` 与 AI 状态点，中间是滚动回放区，底部是两页键盘——`ƒx` 切到科学函数页（sin/cos/tan、ln/log/exp、`x²`、`n!`、`M+`/`MR`/`MC`）。
+
+结果面板上方那行**就是输入框**，点一下直接调起手机自带的键盘（用你自己的输入法、布局和联想词），打出来的字符实时同步回会话，预览结果跟着变；系统键盘弹起时下方键盘自动让位，点别处收回。不想调键盘就直接按下方键帽，两条路写的是同一个缓冲区。
+
+四套主题在设置页顶部选，点一下立刻换：
+
+| 主题 | 风格 |
+| --- | --- |
+| `NEBULA` | 现代极简暗色，单一主色强调 |
+| `HUD` | 科幻仪表盘，网格底纹 + 扫描线 + 发光描边 |
+| `FROST` | 毛玻璃，背景光斑 + 半透明分层 + 大圆角 |
+| `DAY` | 亮色极简，白底 + 柔和阴影 |
+
+选择写进 `prefs.json`，下次启动还是那套。
 
 彩蛋和 AI 都保留了，只是换了个身体：
 
@@ -491,6 +504,15 @@ MOSS > 复利口径下 100000×(1+0.15)³ ≈ 152087.5，三年收益约 52087.5
 - 按 `^C` 退出程序并重启后，普通计算器、历史框和原标题全部恢复；NASA 状态不会写入会话文件。
 
 ## 更新日志
+
+### 1.16
+
+- **输入行接上系统键盘**：结果面板上方那行以前只是显示文字，点它没有任何反应；现在它是一个真正的输入框，点一下直接调起手机自带键盘，用你自己的输入法、布局和联想词，敲出来的字符实时同步进会话缓冲，预览结果同步刷新。自绘键盘仍然可用，两条路写的是同一个 buffer。系统键盘弹起时下方键盘自动收起、日志区独占整屏，失焦后再收回。
+- **四套主题**：`NEBULA`（现代极简暗）、`HUD`（网格 + 扫描线 + 发光描边）、`FROST`（背景光斑 + 半透明分层）、`DAY`（亮色极简）。设置页顶部的色卡点一下立即重建界面，选择写进 `prefs.json`。
+- **真的粗体**：字体子集从一套变两套（Regular / Bold），标题与结果走 700，正文 400，层级不再靠字号硬撑。`tools/make_font.py` 支持 `--style regular|bold`。
+- **键帽分三档**：数字、运算、函数三种底色与文字色拉开差距；等号键字号单独放大到 26sp；结果独立成卡片面板，不再浮在背景上。
+- **补 22 条移动端英文翻译**，并加了一条扫描测试：`main.py` 里凡是 `t("中文")` 的字面量都必须能在 `EN_TEXT` 里查到，防止英文界面漏出中文。
+- 测试从 184 项增加到 189 项。
 
 ### 1.15
 
