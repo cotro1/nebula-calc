@@ -2,6 +2,8 @@
 
 一个“卷画面”的终端计算器：真彩色渐变横幅、圆角面板、实时结果、历史记录、记忆键、度数/弧度切换、盲文点阵函数图像、剪贴板与跨会话历史，全部在一个纯 Python 单文件里。
 
+Windows · Linux · macOS · Android（Termux）通用，源码零第三方依赖。
+
 [**English**](README.md) · 简体中文 · 界面支持 `--lang en` 切换为全英文
 
 ```
@@ -53,7 +55,7 @@ run-calculator-en.bat     # 英文界面
 python calculator.py --no-save
 ```
 
-Linux 一键安装，只装到 `$HOME`，不需要 sudo：
+Linux / macOS 一键安装，只装到 `$HOME`，不需要 sudo：
 
 ```bash
 ./install.sh              # 装到 ~/.local/share/nebula-calc，并在 ~/.local/bin 生成启动器
@@ -62,7 +64,14 @@ nebula-calc-en            # 英文界面
 ./install.sh --uninstall  # 卸载
 ```
 
-复制粘贴要靠系统里的剪贴板工具；缺省时程序照常可用，只是 `^V` 粘贴和 F5 复制失效。X11 装 `xclip` 或 `xsel`，Wayland 装 `wl-clipboard`。
+Android 在 Termux 里装，启动器写进 `$PREFIX/bin`：
+
+```bash
+pkg install python git && sh install-termux.sh
+nebula-calc
+```
+
+复制粘贴要靠系统里的剪贴板工具；缺省时程序照常可用，只是 `^V` 粘贴和 F5 复制失效。X11 装 `xclip` 或 `xsel`，Wayland 装 `wl-clipboard`，macOS 自带 `pbcopy`/`pbpaste`，Android 用 `termux-api`。
 
 只想算一笔：
 
@@ -265,12 +274,12 @@ python -m unittest -v
 - **友好错误**：`除以零`、`数学域错误`、`语法错误，检查括号与运算符` 等直接显示在结果行。
 - **实时结果**：边输入边显示结果；不完整的表达式只显示 `…`，按 `Enter` 后才报错。
 - **跨会话记忆**：历史、记忆、角度、`ans`、绘图函数和缩放范围以原子方式写入 JSON 会话文件；文件损坏或缺失时静默回退，不影响启动。
-- **剪贴板**：`Ctrl+V` 粘贴并清洗换行/控制字符，`F5` 复制当前结果；Windows 用 Win32 API，Linux/macOS 自动尝试 `pbpaste` / `wl-paste` / `xclip` / `xsel`。
+- **剪贴板**：`Ctrl+V` 粘贴并清洗换行/控制字符，`F5` 复制当前结果；Windows 用 Win32 API，Linux / macOS / Android 依次尝试 `termux-clipboard-*` / `pbcopy` / `wl-copy` / `xclip` / `xsel`，装哪个用哪个，一个都没有就静默降级。
 - **字符画缩放**：巴风特羊头、全视之眼、550W 标题和 NASA 字符画会按终端大小降采样；默认 110×34 窗口下，550W 标题按原始宽度显示。
 - **550W 会话彩蛋**：MOSS 终端状态只保存在内存里，`save_session()` 完全忽略它；连接动画、终端布局和单条随机台词都有独立测试，避免误写入历史会话。
 - **NASA 会话彩蛋**：访问门户、访问码、近地轨道状态、卫星、地面站、轨道视窗与遥测都不会写入会话文件；密码流程、授权过渡、可视化控制台和英文渲染都有独立测试。
 - **股市会话彩蛋**：`stock` 终端整体是纯函数渲染，同样的状态与 tick 永远产出同一帧；行情全部为内存中的模拟数据，不联网、不落盘，退出即恢复计算器。
-- **测试覆盖**：`test_calculator.py` 的 132 项测试覆盖解析、求值、格式化、单位换算、分数与科学计数法、交互、绘图、持久化、彩蛋、AI 通道配置、中英两种语言、多种终端尺寸的渲染、写出字节的换行/滚动行为（用内置 VT 模拟器回放），以及 .deb 包的组装；CI 在 Linux 和 Windows 上各跑一遍。
+- **测试覆盖**：`test_calculator.py` 的 138 项测试覆盖解析、求值、格式化、单位换算、分数与科学计数法、交互、绘图、持久化、彩蛋、AI 通道配置、中英两种语言、多种终端尺寸的渲染、写出字节的换行/滚动行为（用内置 VT 模拟器回放）、.deb 包的组装，以及 macOS/Termux 的产物命名与剪贴板后端；CI 在 Ubuntu、Windows、macOS（arm64 + Intel）四个平台各跑一遍。
 
 ## 文件
 
@@ -280,18 +289,19 @@ cui-calculator/
 ├─ test_calculator.py  # 标准库 unittest 测试
 ├─ build_exe.py        # 按当前系统构建中文/英文两个单文件程序
 ├─ build_deb.py        # 把 Linux 二进制打成 Debian 包 .deb
-├─ install.sh          # Linux 用户级安装/卸载脚本
+├─ install.sh          # Linux / macOS 用户级安装/卸载脚本
+├─ install-termux.sh   # Android（Termux）安装/卸载脚本
 ├─ run-calculator.bat  # Windows 启动器（调窗口、开 UTF-8）
 ├─ run-calculator-en.bat # Windows 启动器，英文界面
-├─ .github/workflows/build.yml # CI：双平台测试 + 打 tag 时自动发版
+├─ .github/workflows/build.yml # CI：四平台测试 + 打 tag 时自动发版
 ├─ LICENSE             # MIT
 ├─ README.md           # English（仓库首页）
 └─ README.zh.md        # 简体中文
 ```
 
-## 可执行文件（Windows / Linux）
+## 可执行文件（Windows / Linux / macOS）
 
-每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带四个单文件程序，外加一个 Debian 安装包：
+每个 [Release](https://github.com/cotro1/nebula-calc/releases) 都附带六个单文件程序，外加一个 Debian 安装包：
 
 | 文件 | 平台 | 默认界面 |
 | --- | --- | --- |
@@ -299,19 +309,31 @@ cui-calculator/
 | `NEBULA_CALC_EN.exe` | Windows x64 | 英文 |
 | `NEBULA_CALC-linux-x86_64` | Linux x86_64 | 中文 |
 | `NEBULA_CALC_EN-linux-x86_64` | Linux x86_64 | 英文 |
-| `nebula-calc_1.12_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
+| `NEBULA_CALC-macos-arm64` | macOS Apple Silicon | 中文 |
+| `NEBULA_CALC_EN-macos-arm64` | macOS Apple Silicon | 英文 |
+| `NEBULA_CALC-macos-x86_64` | macOS Intel | 中文 |
+| `NEBULA_CALC_EN-macos-x86_64` | macOS Intel | 英文 |
+| `nebula-calc_1.14_amd64.deb` | Debian / Ubuntu x86_64 | 中英双份 |
 
-同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对四个二进制都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。Linux 二进制下载后要先加执行权限：
+同一个程序，只是默认语言不同；`--lang zh` / `--lang en` 对每个二进制都生效，换语言不用重新下载，也不需要装 Python。exe 未做代码签名，首次运行可能被 SmartScreen 拦一下：更多信息 → 仍要运行。Linux 和 macOS 的二进制下载后要先加执行权限：
 
 ```bash
-chmod +x NEBULA_CALC-linux-x86_64
-./NEBULA_CALC-linux-x86_64
+chmod +x NEBULA_CALC-macos-arm64
+./NEBULA_CALC-macos-arm64
 ```
+
+macOS 还会被 Gatekeeper 拦一次（文件带 quarantine 属性、且没做公证）：
+
+```bash
+xattr -d com.apple.quarantine NEBULA_CALC-macos-arm64
+```
+
+想解封一次了事，就 `xattr -d com.apple.quarantine dist/*` 对自己拷过去的文件批量处理。Intel Mac 用 `-x86_64` 那两个，Apple Silicon 用 `-arm64` 那两个；跑错了会直接报 `bad CPU type`。
 
 ### Debian / Ubuntu：装 deb 包
 
 ```bash
-sudo dpkg -i nebula-calc_1.12_amd64.deb
+sudo dpkg -i nebula-calc_1.14_amd64.deb
 nebula-calc          # 中文界面
 nebula-calc-en       # 英文界面
 sudo dpkg -r nebula-calc   # 卸载
@@ -321,15 +343,49 @@ sudo dpkg -r nebula-calc   # 卸载
 
 包里的二进制是在 CI 的 ubuntu runner 上用 PyInstaller 冻结的，`.deb` 本身由 `build_deb.py` 用纯 Python 手工组装（ar + tar，不依赖 `dpkg-deb`），所以构建机不需要任何 Debian 打包工具；CI 里会 `dpkg-deb --info` / `--contents` 检查结构，再 `dpkg -i` 真装一遍、跑 `nebula-calc --version` 和 `--demo`、最后 `dpkg -r` 卸掉。
 
+### macOS：从源码装
+
+macOS 上没做 `.app` / `.dmg`（这程序就是终端界面，包一层 App 反而别扭），直接：
+
+```bash
+git clone https://github.com/cotro1/nebula-calc.git
+cd nebula-calc
+./install.sh          # 装到 ~/.local/share/nebula-calc，启动器进 ~/.local/bin
+```
+
+脚本检测到 Darwin 时会跳过 Linux 的 `.desktop` 入口，改为提示加个别名。注意 macOS 自带的 `python3` 只有 3.9（Command Line Tools 版本），程序要求 3.10+，所以更省事的做法是先 `brew install python@3.12`；`pbcopy` / `pbpaste` 系统自带，`^V` 粘贴和 `F5` 复制结果开箱可用，`⌘V` 走终端自己的粘贴也能把内容打进输入框。
+
+### Android：Termux
+
+Android 上没有 PyInstaller（也打不出可用的 APK——那需要 python-for-android + Kivy 重写 UI），所以安卓端跑的是 Termux 里的 CPython，源就是同一份 `calculator.py`：
+
+```bash
+pkg update && pkg install python git termux-api   # termux-api 管剪贴板，可选
+git clone https://github.com/cotro1/nebula-calc.git
+cd nebula-calc
+sh install-termux.sh
+nebula-calc          # 中文界面
+nebula-calc-en       # 英文界面
+```
+
+`install-termux.sh` 会把 `calculator.py` 放到 `~/.local/share/nebula-calc`，把两个启动器写进 `$PREFIX/bin`（Termux 本来就在 PATH 里），`sh install-termux.sh --uninstall` 干净卸掉。装在别的系统上它会被自己的守卫拦住，不会污染桌面环境。
+
+手机上还有两件事要手动处理，脚本跑完会再提示一遍：
+
+- **F1–F12 没有实体键**。在 `~/.termux/termux.properties` 里给扩展键栏加上 `F1`…`F6`，再 `termux-reload-settings`，就能用 F2 切角度、F5 复制、F6 开图像。
+- **Termux 默认字体没有中文**，中文界面会显示成方块：装一个中文等宽字体（Termux:Styling），或者先用 `nebula-calc-en`。
+
+剪贴板走 `termux-clipboard-get` / `termux-clipboard-set`（Termux:API 提供），没装的话 `^V` 和 F5 自动降级为不可用，不会报错。
+
 从源码重新构建（PyInstaller 不能交叉编译，在哪个系统跑就产出哪个系统的二进制）：
 
 ```bash
 python -m pip install pyinstaller
-python build_exe.py      # dist/NEBULA_CALC*，Linux 上打的是 -linux-x86_64
+python build_exe.py      # dist/NEBULA_CALC*：Windows .exe / -linux-<arch> / -macos-arm64| -macos-x86_64
 python build_deb.py      # 只在 Linux 上可用，产出 dist/nebula-calc_<版本>_<架构>.deb
 ```
 
-产物是 `dist/NEBULA_CALC.exe` / `dist/NEBULA_CALC_EN.exe`（Windows）或 `dist/NEBULA_CALC-linux-x86_64` / `dist/NEBULA_CALC_EN-linux-x86_64`（Linux）。英文版只是一个入口 stub，在调用 `main()` 前设置 `NEBULA_LANG=en`，所以 `calculator.py` 仍然是唯一的代码来源。
+产物是 `dist/NEBULA_CALC.exe` / `dist/NEBULA_CALC_EN.exe`（Windows）、`dist/NEBULA_CALC-linux-x86_64`（Linux）或 `dist/NEBULA_CALC-macos-arm64`（macOS）。英文版只是一个入口 stub，在调用 `main()` 前设置 `NEBULA_LANG=en`，所以 `calculator.py` 仍然是唯一的代码来源。
 
 ## 多语言
 
@@ -407,6 +463,13 @@ MOSS > 复利口径下 100000×(1+0.15)³ ≈ 152087.5，三年收益约 52087.5
 - 按 `^C` 退出程序并重启后，普通计算器、历史框和原标题全部恢复；NASA 状态不会写入会话文件。
 
 ## 更新日志
+
+### 1.14
+
+- **新增 macOS 支持**：`build_exe.py` 在 Darwin 上产出 `NEBULA_CALC-macos-arm64` / `-macos-x86_64`（连同英文版）；`install.sh` 在 macOS 上跳过 `.desktop` 入口，改为提示加 shell 别名。剪贴板走系统自带的 `pbcopy` / `pbpaste`。
+- **新增 Android（Termux）支持**：`install-termux.sh` 把源码装到 `$HOME/.local/share/nebula-calc`、启动器写进 `$PREFIX/bin`，带非 Termux 环境守卫；剪贴板接 `termux-clipboard-get` / `termux-clipboard-set`，没装 Termux:API 时自动降级。
+- CI 从双平台扩到四平台：`ubuntu-latest`、`windows-latest`、`macos-15`（Apple Silicon）、`macos-15-intel`（GitHub 已停用 macos-13，改用 Intel 替代镜像）。发布资产变成六个二进制 + 一个 deb。
+- macOS 端保留全部功能：真彩色、`?1049h` 备用屏、raw 键盘、函数图像、彩蛋、AI 通道都一样，只是把「本机 shell」从 PowerShell 换成 `/bin/sh`。
 
 ### 1.13
 

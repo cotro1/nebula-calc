@@ -17,7 +17,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # macos-15 is Apple Silicon, macos-15-intel is the last hosted x86_64
+        # macOS image (GitHub retired macos-13 in December 2025).
+        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
 
@@ -43,12 +45,14 @@ jobs:
             exit 1
           }
 
-      - name: installer parses
-        if: runner.os == 'Linux'
-        run: sh -n install.sh
+      - name: installers parse
+        shell: bash
+        run: |
+          sh -n install.sh
+          sh -n install-termux.sh
 
-      - name: installer installs, runs and uninstalls
-        if: runner.os == 'Linux'
+      - name: installer installs, runs and uninstalls (POSIX)
+        if: runner.os != 'Windows'
         run: |
           export HOME="$(mktemp -d)"
           sh ./install.sh
@@ -62,6 +66,14 @@ jobs:
           test ! -e "$HOME/.local/share/nebula-calc"
           test ! -e "$HOME/.local/bin/nebula-calc"
 
+      - name: termux installer refuses to run on a desktop
+        if: runner.os == 'Linux'
+        run: |
+          if env -u PREFIX sh ./install-termux.sh; then
+            echo "install-termux.sh should have refused this host"
+            exit 1
+          fi
+
   build:
     name: build (${{ matrix.os }})
     needs: test
@@ -69,7 +81,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-15, macos-15-intel]
     steps:
       - uses: actions/checkout@v4
 

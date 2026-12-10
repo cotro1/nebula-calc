@@ -27,7 +27,7 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.13"
+VERSION = "1.14"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
@@ -382,7 +382,10 @@ def enable_vt() -> None:
 
 def shell_name() -> str:
     """Name of the shell the MOSS easter egg escalates into."""
-    return "PowerShell" if os.name == "nt" else "shell"
+    if os.name == "nt":
+        return "PowerShell"
+    # macOS, Linux and Termux all escalate through /bin/sh.
+    return "shell"
 
 
 def shell_prompt() -> str:
@@ -753,6 +756,8 @@ def read_clipboard() -> str:
     import subprocess
 
     commands = (
+        # Android: Termux:API exposes the system clipboard as two commands.
+        ("termux-clipboard-get",),
         ("pbpaste",),
         ("wl-paste", "--no-newline"),
         ("xclip", "-selection", "clipboard", "-o"),
@@ -825,6 +830,8 @@ def write_clipboard(text: str) -> bool:
     import subprocess
 
     commands = (
+        # Android: Termux:API takes the text on stdin, like pbcopy.
+        ("termux-clipboard-set",),
         ("pbcopy",),
         ("wl-copy",),
         ("xclip", "-selection", "clipboard"),

@@ -4,6 +4,8 @@
 
 A terminal calculator that cares far too much about how it looks: a true-colour gradient banner, rounded panels, live results, history, memory keys, DEG/RAD switching, braille-dot function plots, clipboard support and cross-session history — all in one dependency-free Python file.
 
+Windows · Linux · macOS · Android (Termux), no third-party dependencies.
+
 ```
                             ██████╗ █████╗ ██╗      ██████╗
                            ██╔════╝██╔══██╗██║     ██╔════╝
@@ -54,7 +56,7 @@ python calculator.py --no-save
 
 On Windows you can also double-click `run-calculator.bat` (Chinese UI) or `run-calculator-en.bat` (English UI).
 
-On Linux, install it into your home directory — no sudo, no packages:
+On Linux and macOS, install it into your home directory — no sudo, no packages:
 
 ```bash
 ./install.sh              # copies to ~/.local/share/nebula-calc, adds launchers to ~/.local/bin
@@ -63,7 +65,14 @@ nebula-calc-en            # English UI
 ./install.sh --uninstall  # remove everything it created
 ```
 
-Paste and copy keys need a clipboard tool; without one the calculator still works, only `^V` and F5 stay disabled. Use `xclip` or `xsel` on X11, `wl-clipboard` on Wayland.
+On Android, install it from Termux (launchers land in `$PREFIX/bin`):
+
+```bash
+pkg install python git && sh install-termux.sh
+nebula-calc
+```
+
+Paste and copy keys need a clipboard tool; without one the calculator still works, only `^V` and F5 stay disabled. Use `xclip` or `xsel` on X11, `wl-clipboard` on Wayland, the built-in `pbcopy`/`pbpaste` on macOS, or `termux-api` on Android.
 
 Other useful flags:
 
@@ -85,9 +94,9 @@ python calculator.py --lang zh           # back to Chinese (default)
 
 Every user-visible string is written once, in Chinese, at its call site and passed through a translation table (`EN_TEXT` in `calculator.py`). That keeps the two languages structurally identical — layout, widths and behaviour can never drift apart — and adding a third language means adding one dictionary.
 
-## Prebuilt binaries (Windows / Linux)
+## Prebuilt binaries (Windows / Linux / macOS)
 
-Every [release](https://github.com/cotro1/nebula-calc/releases) carries four single-file binaries plus a Debian package:
+Every [release](https://github.com/cotro1/nebula-calc/releases) carries six single-file binaries plus a Debian package:
 
 | File | Platform | Default UI |
 | --- | --- | --- |
@@ -95,19 +104,31 @@ Every [release](https://github.com/cotro1/nebula-calc/releases) carries four sin
 | `NEBULA_CALC_EN.exe` | Windows x64 | English |
 | `NEBULA_CALC-linux-x86_64` | Linux x86_64 | Chinese |
 | `NEBULA_CALC_EN-linux-x86_64` | Linux x86_64 | English |
-| `nebula-calc_1.12_amd64.deb` | Debian / Ubuntu x86_64 | both |
+| `NEBULA_CALC-macos-arm64` | macOS Apple Silicon | Chinese |
+| `NEBULA_CALC_EN-macos-arm64` | macOS Apple Silicon | English |
+| `NEBULA_CALC-macos-x86_64` | macOS Intel | Chinese |
+| `NEBULA_CALC_EN-macos-x86_64` | macOS Intel | English |
+| `nebula-calc_1.14_amd64.deb` | Debian / Ubuntu x86_64 | both |
 
-Same program, different default language — `--lang zh` / `--lang en` still overrides any of them, and no Python installation is needed. The Windows binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*. The Linux binaries need the executable bit set after download:
+Same program, different default language — `--lang zh` / `--lang en` still overrides any of them, and no Python installation is needed. The Windows binaries are unsigned, so SmartScreen may ask once: *More info → Run anyway*. The Linux and macOS binaries need the executable bit set after download:
 
 ```bash
-chmod +x NEBULA_CALC-linux-x86_64
-./NEBULA_CALC-linux-x86_64
+chmod +x NEBULA_CALC-macos-arm64
+./NEBULA_CALC-macos-arm64
 ```
+
+macOS also quarantines anything downloaded, and these binaries are not notarised:
+
+```bash
+xattr -d com.apple.quarantine NEBULA_CALC-macos-arm64
+```
+
+Use the `-x86_64` pair on Intel Macs and the `-arm64` pair on Apple Silicon — the wrong one dies with `bad CPU type in executable`.
 
 ### Debian / Ubuntu: install the package
 
 ```bash
-sudo dpkg -i nebula-calc_1.12_amd64.deb
+sudo dpkg -i nebula-calc_1.14_amd64.deb
 nebula-calc          # Chinese UI
 nebula-calc-en       # English UI
 sudo dpkg -r nebula-calc   # uninstall
@@ -117,15 +138,49 @@ It installs `/usr/bin/nebula-calc` and `/usr/bin/nebula-calc-en`, a desktop entr
 
 The binaries inside are frozen by PyInstaller on the CI ubuntu runner, and the `.deb` itself is assembled by `build_deb.py` in plain Python (ar + tar, no `dpkg-deb` needed), so the build host needs no Debian packaging tools. CI checks the structure with `dpkg-deb --info` / `--contents`, then really installs it, runs `--version` and `--demo`, and removes it again.
 
+### macOS: from source
+
+There is no `.app` or `.dmg` — the program *is* a terminal UI, and wrapping it in a bundle only adds friction:
+
+```bash
+git clone https://github.com/cotro1/nebula-calc.git
+cd nebula-calc
+./install.sh          # installs to ~/.local/share/nebula-calc, launchers into ~/.local/bin
+```
+
+On Darwin the installer skips the Linux `.desktop` entry and suggests a shell alias instead. Note that the `python3` shipped with the Command Line Tools is 3.9, while the program needs 3.10+ — `brew install python@3.12` is the quick fix. `pbcopy` / `pbpaste` come with the system, so `^V` paste and `F5` copy work out of the box; `⌘V` (the terminal's own paste) types into the prompt as well.
+
+### Android: Termux
+
+There is no PyInstaller for Android, and a real APK would mean rewriting the UI on top of python-for-android + Kivy, so Android runs the same single `calculator.py` on Termux's CPython:
+
+```bash
+pkg update && pkg install python git termux-api   # termux-api provides the clipboard, optional
+git clone https://github.com/cotro1/nebula-calc.git
+cd nebula-calc
+sh install-termux.sh
+nebula-calc          # Chinese UI
+nebula-calc-en       # English UI
+```
+
+`install-termux.sh` copies `calculator.py` to `~/.local/share/nebula-calc` and writes both launchers into `$PREFIX/bin`, which Termux already has on `PATH`; `sh install-termux.sh --uninstall` removes everything. Run it outside Termux and it refuses on purpose rather than scattering files into a desktop system.
+
+Two phone-specific things, both printed by the installer:
+
+- **There are no physical F1–F12 keys.** Add `F1`…`F6` to the extra-keys row in `~/.termux/termux.properties` and run `termux-reload-settings` — then F2 flips DEG/RAD, F5 copies, F6 opens the plot.
+- **Termux's default font has no CJK glyphs**, so the Chinese UI shows boxes: install a Chinese monospace font (Termux:Styling) or start with `nebula-calc-en`.
+
+Clipboard access goes through `termux-clipboard-get` / `termux-clipboard-set` (Termux:API); without it, `^V` and `F5` quietly report that copy/paste is unavailable instead of failing.
+
 To rebuild from source (PyInstaller cannot cross-compile — run this on the OS you want to target, which is what the release workflow does per platform):
 
 ```bash
 python -m pip install pyinstaller
-python build_exe.py      # dist/NEBULA_CALC* — the -linux-<arch> pair on Linux
+python build_exe.py      # dist/NEBULA_CALC* — -linux-<arch> or -macos-<arch>
 python build_deb.py      # Linux only: dist/nebula-calc_<version>_<arch>.deb
 ```
 
-That writes `dist/NEBULA_CALC.exe` / `dist/NEBULA_CALC_EN.exe` on Windows, or `dist/NEBULA_CALC-linux-x86_64` / `dist/NEBULA_CALC_EN-linux-x86_64` on Linux. The English build is only an entry stub that sets `NEBULA_LANG=en` before calling `main()`, so `calculator.py` stays a single source of truth.
+That writes `dist/NEBULA_CALC.exe` / `dist/NEBULA_CALC_EN.exe` on Windows, `dist/NEBULA_CALC-linux-x86_64` on Linux, or `dist/NEBULA_CALC-macos-arm64` on Apple Silicon. The English build is only an entry stub that sets `NEBULA_LANG=en` before calling `main()`, so `calculator.py` stays a single source of truth.
 
 ## Keys
 
@@ -336,13 +391,13 @@ Type `stock` (also `a股` / `股市`, any case) and press `Enter`:
 - **Friendly errors**: `division by zero`, `math domain error`, `syntax error — check brackets and operators` and friends appear right in the result row.
 - **Live results**: a preview is computed as you type; incomplete expressions show `…` and only complain on `Enter`.
 - **Cross-session memory**: history, memory, angle, `ans`, plot function and zoom range are written atomically to a JSON session file; a corrupt or missing file falls back silently.
-- **Clipboard**: `Ctrl+V` pastes (newlines and control characters are stripped), `F5` copies the current result; Win32 API on Windows, `pbpaste` / `wl-paste` / `xclip` / `xsel` elsewhere.
+- **Clipboard**: `Ctrl+V` pastes (newlines and control characters are stripped), `F5` copies the current result; Win32 API on Windows, `pbcopy` / `wl-copy` / `xclip` / `xsel` / `termux-clipboard-*` on POSIX and Android, whichever is installed first.
 - **ASCII art scaling**: the goat, the eye, the 550W banner and the NASA wordmark are downsampled to the terminal; at the default 110×34 window the 550W banner is shown at full width.
 - **The cross is a renderer, not a sprite**: two prisms are sampled into a point cloud, rotated, projected with perspective and resolved through a z-buffer; brightness comes from a headlight plus a key light and a specular term, the silhouette is chamfered for a metal rim, and the halo is a cheap bloom pass.
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
 - **NASA is memory-only too**: the access gate, access code, LEO pass, orbit viewport and telemetry never enter the session file; the password flow, grant animation, visual dashboard and English rendering are covered by tests.
 - **The A-share terminal is a pure renderer**: the same state and tick always produce the same frame, quotes are simulated in memory, and nothing touches the network or the session file.
-- **Test coverage**: 132 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages, many terminal sizes, the bytes actually written to the terminal (replayed through a tiny VT emulator) and the .deb writer — run on both Linux and Windows in CI.
+- **Test coverage**: 138 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages, many terminal sizes, the bytes actually written to the terminal (replayed through a tiny VT emulator), the .deb writer and the macOS/Termux seams (artifact naming, clipboard backends) — run on Ubuntu, Windows, macOS arm64 and macOS Intel in CI.
 
 ## Files
 
@@ -352,10 +407,11 @@ cui-calculator/
 ├─ test_calculator.py   # unittest suite, standard library only
 ├─ build_exe.py         # builds both release binaries for the host OS
 ├─ build_deb.py         # packs the Linux binaries into a Debian .deb
-├─ install.sh           # Linux per-user installer / uninstaller
+├─ install.sh           # Linux / macOS per-user installer / uninstaller
+├─ install-termux.sh    # Android (Termux) installer / uninstaller
 ├─ run-calculator.bat   # Windows launcher, Chinese UI
 ├─ run-calculator-en.bat# Windows launcher, English UI
-├─ .github/workflows/build.yml # CI: tests on both OSes, release on tag
+├─ .github/workflows/build.yml # CI: tests on four OS images, release on tag
 ├─ LICENSE              # MIT
 ├─ README.md            # English
 └─ README.zh.md         # 简体中文
@@ -366,6 +422,13 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.14
+
+- **macOS support**: `build_exe.py` emits `NEBULA_CALC-macos-arm64` / `-macos-x86_64` (plus the English pair) on Darwin; `install.sh` skips the Linux `.desktop` entry there and suggests a shell alias instead. Clipboard uses the built-in `pbcopy` / `pbpaste`.
+- **Android (Termux) support**: `install-termux.sh` installs the source into `$HOME/.local/share/nebula-calc` and writes launchers into `$PREFIX/bin`, with a guard that refuses to run on a desktop. The clipboard is wired to `termux-clipboard-get` / `termux-clipboard-set` and degrades quietly when Termux:API is missing.
+- CI grew from two platforms to four: `ubuntu-latest`, `windows-latest`, `macos-15` (Apple Silicon) and `macos-15-intel` (GitHub retired `macos-13`). A release now ships six binaries plus the deb.
+- macOS keeps the whole feature set — true colour, the `?1049h` alternate screen, raw keys, plots, easter eggs, the AI channel — with `/bin/sh` instead of the Windows shell as the escalation target.
 
 ### 1.13
 

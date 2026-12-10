@@ -17,6 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import build_deb
+import build_exe
 import calculator as c
 
 
@@ -1906,6 +1907,106 @@ class ScreenWriteTests(unittest.TestCase):
         self.assertEqual(len(rows), 9)
         for row in rows:
             self.assertEqual(c.visible_width(row), 29)
+
+
+class PlatformTests(unittest.TestCase):
+    """macOS and Android only change a handful of seams — pin them here."""
+
+    def test_artifact_suffix_per_platform(self):
+        with mock.patch.object(build_exe.os, "name", "nt"):
+            self.assertEqual(build_exe.artifact_suffix(), ".exe")
+        with (
+            mock.patch.object(build_exe.os, "name", "posix"),
+            mock.patch.object(build_exe.sys, "platform", "darwin"),
+            mock.patch.object(build_exe.platform, "machine", lambda: "arm64"),
+        ):
+            self.assertEqual(build_exe.artifact_suffix(), "-macos-arm64")
+        with (
+            mock.patch.object(build_exe.os, "name", "posix"),
+            mock.patch.object(build_exe.sys, "platform", "darwin"),
+            mock.patch.object(build_exe.platform, "machine", lambda: "x86_64"),
+        ):
+            self.assertEqual(build_exe.artifact_suffix(), "-macos-x86_64")
+        with (
+            mock.patch.object(build_exe.os, "name", "posix"),
+            mock.patch.object(build_exe.sys, "platform", "linux"),
+            mock.patch.object(build_exe.platform, "machine", lambda: "aarch64"),
+        ):
+            self.assertEqual(build_exe.artifact_suffix(), "-linux-aarch64")
+
+    def test_shell_name_follows_the_platform(self):
+        with mock.patch.object(c.os, "name", "nt"):
+            self.assertEqual(c.shell_name(), "PowerShell")
+        with mock.patch.object(c.os, "name", "posix"):
+            self.assertEqual(c.shell_name(), "shell")
+
+    def _posix(self):
+        return mock.patch.object(c.os, "name", "posix")
+
+    def test_android_reads_the_clipboard_through_termux_api(self):
+        def which(name):
+            if name == "termux-clipboard-get":
+                return "/data/data/com.termux/files/usr/bin/termux-clipboard-get"
+            return None
+
+        done = mock.Mock(returncode=0, stdout=b"2*(3+4)")
+        with (
+            self._posix(),
+            mock.patch.object(c.shutil, "which", which),
+            mock.patch("subprocess.run", return_value=done) as runner,
+        ):
+            self.assertEqual(c.read_clipboard(), "2*(3+4)")
+        self.assertEqual(
+            runner.call_args[0][0], ["/data/data/com.termux/files/usr/bin/termux-clipboard-get"]
+        )
+
+    def test_android_writes_the_clipboard_through_termux_api(self):
+        def which(name):
+            if name == "termux-clipboard-set":
+                return "/data/data/com.termux/files/usr/bin/termux-clipboard-set"
+            return None
+
+        done = mock.Mock(returncode=0)
+        with (
+            self._posix(),
+            mock.patch.object(c.shutil, "which", which),
+            mock.patch("subprocess.run", return_value=done) as runner,
+        ):
+            self.assertTrue(c.write_clipboard("42"))
+        self.assertEqual(callable(runner.call_args[1].get("input")), False)
+        self.assertEqual(runner.call_args[1]["input"], b"42")
+
+    def test_macos_still_uses_pbcopy(self):
+        def which(name):
+            if name in ("pbcopy", "pbpaste"):
+                return "/usr/bin/" + name
+            return None
+
+        done = mock.Mock(returncode=0, stdout="")
+        with (
+            self._posix(),
+            mock.patch.object(c.shutil, "which", which),
+            mock.patch("subprocess.run", return_value=done),
+        ):
+            self.assertTrue(c.write_clipboard("ok"))
+
+    def test_clipboard_channel_order_prefers_the_local_one(self):
+        read_seen, write_seen = [], []
+
+        def read_which(name):
+            read_seen.append(name)
+            return None
+
+        def write_which(name):
+            write_seen.append(name)
+            return None
+
+        with self._posix(), mock.patch.object(c.shutil, "which", read_which):
+            self.assertEqual(c.read_clipboard(), "")
+        with self._posix(), mock.patch.object(c.shutil, "which", write_which):
+            self.assertFalse(c.write_clipboard("x"))
+        self.assertEqual(read_seen[0], "termux-clipboard-get")
+        self.assertEqual(write_seen[0], "termux-clipboard-set")
 
 
 if __name__ == "__main__":

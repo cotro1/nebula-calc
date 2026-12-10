@@ -7,6 +7,8 @@ Produces two single-file binaries for the host platform:
     Windows:  dist/NEBULA_CALC.exe       dist/NEBULA_CALC_EN.exe
     Linux:    dist/NEBULA_CALC-linux-x86_64
               dist/NEBULA_CALC_EN-linux-x86_64
+    macOS:    dist/NEBULA_CALC-macos-arm64
+              dist/NEBULA_CALC_EN-macos-arm64   (x86_64 hosts: ...-x86_64)
 
 Both are the same program. The English build only sets NEBULA_LANG=en before
 entering main(), so --lang still overrides it on the command line.
@@ -53,12 +55,23 @@ _ARCH = {
     "arm64": "aarch64",
 }
 
+# Apple spells its architectures differently from the ELF world, and the
+# downloaded file has to say "arm64" to match what `uname -m` prints there.
+_MAC_ARCH = {
+    "x86_64": "x86_64",
+    "amd64": "x86_64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}
+
 
 def artifact_suffix() -> str:
     """Suffix that makes a downloaded binary self-explanatory."""
     if os.name == "nt":
         return ".exe"
     machine = platform.machine().lower()
+    if sys.platform == "darwin":
+        return "-macos-" + _MAC_ARCH.get(machine, machine or "unknown")
     return "-linux-" + _ARCH.get(machine, machine or "unknown")
 
 

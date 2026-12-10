@@ -1,5 +1,5 @@
 #!/bin/sh
-# NEBULA CALC — Linux installer / uninstaller.
+# NEBULA CALC — Linux / macOS installer and uninstaller.
 #
 #   ./install.sh              install for the current user
 #   ./install.sh --uninstall  remove everything it created
@@ -12,10 +12,13 @@
 #
 # Both accept every normal argument, including --lang, which wins over the
 # launcher's default. Nothing outside $HOME is touched, so no sudo needed.
+# On Linux a .desktop entry is added as well; macOS has no such thing, so the
+# installer just tells you how to add a shell alias instead.
 
 set -eu
 
 APP="nebula-calc"
+UNAME_S="$(uname -s 2>/dev/null || echo unknown)"
 DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/nebula-calc"
 BIN_DIR="${HOME}/.local/bin"
 DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
@@ -94,7 +97,7 @@ printf '  %s\n' "$DATA_DIR/calculator.py"
 write_launcher "nebula-calc" "zh"
 write_launcher "nebula-calc-en" "en"
 
-if [ "${NEBULA_DESKTOP:-1}" = "1" ]; then
+if [ "${NEBULA_DESKTOP:-1}" = "1" ] && [ "$UNAME_S" != "Darwin" ]; then
     write_desktop
 fi
 
@@ -102,13 +105,22 @@ printf '\nrun it with:  nebula-calc\n'
 case ":$PATH:" in
     *":$BIN_DIR:"*) ;;
     *) printf 'note: %s is not on your PATH yet\n' "$BIN_DIR"
-       printf '      add this to ~/.profile:  export PATH="$HOME/.local/bin:$PATH"\n' ;;
+       case "$UNAME_S" in
+           Darwin) printf '      add this to ~/.zshrc:  export PATH="$HOME/.local/bin:$PATH"\n' ;;
+           *)      printf '      add this to ~/.profile:  export PATH="$HOME/.local/bin:$PATH"\n' ;;
+       esac ;;
 esac
+
+if [ "$UNAME_S" = "Darwin" ]; then
+    printf 'note: macOS has no desktop entry; alias it if you like:\n'
+    printf '      echo "alias calc=nebula-calc" >> ~/.zshrc\n'
+fi
 
 if ! command -v xclip > /dev/null 2>&1 \
    && ! command -v xsel > /dev/null 2>&1 \
    && ! command -v wl-copy > /dev/null 2>&1 \
-   && ! command -v pbcopy > /dev/null 2>&1; then
+   && ! command -v pbcopy > /dev/null 2>&1 \
+   && ! command -v termux-clipboard-set > /dev/null 2>&1; then
     printf 'note: no clipboard tool found; paste/copy keys stay disabled\n'
     printf '      install one to enable them, e.g.  sudo apt install xclip\n'
 fi
