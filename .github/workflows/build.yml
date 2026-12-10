@@ -131,7 +131,9 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: binaries-${{ runner.os }}
+          # runner.arch keeps the two macOS legs apart: same runner.os, different
+          # arch, and duplicate artifact names would collide on download.
+          name: binaries-${{ runner.os }}-${{ runner.arch }}
           path: |
             dist/NEBULA_CALC*
             dist/*.deb
