@@ -1749,5 +1749,164 @@ class DebPackagingTests(unittest.TestCase):
         self.assertGreater(int(size_line.split(":")[1]), 0)
 
 
+class FakeTerminal:
+    """A very small VT100 screen, enough to replay what ``_emit`` writes.
+
+    It counts wraps: a wrap is exactly what pushes an embedded panel's picture
+    up by one line and reads as flicker on the device.
+    """
+
+    def __init__(self, cols, rows):
+        self.cols = cols
+        self.rows = rows
+        self.grid = [[" "] * cols for _ in range(rows)]
+        self.row = 0
+        self.col = 0
+        self.wraps = 0
+
+    def feed(self, stream):
+        index = 0
+        while index < len(stream):
+            char = stream[index]
+            if char == "\x1b":
+                match = re.match(r"\x1b\[([0-9;?]*)([A-Za-z])", stream[index:])
+                if not match:
+                    index += 1
+                    continue
+                params, final = match.group(1), match.group(2)
+                numbers = [p for p in params.split(";") if p]
+                if final == "H":
+                    self.row = int(numbers[0]) - 1 if numbers else 0
+                    self.col = int(numbers[1]) - 1 if len(numbers) > 1 else 0
+                elif final == "J":
+                    self.grid = [[" "] * self.cols for _ in range(self.rows)]
+                elif final == "K":
+                    for x in range(max(0, self.col), self.cols):
+                        self.grid[self.row][x] = " "
+                index += match.end()
+                continue
+            if char == "\n":
+                self.row += 1
+                index += 1
+                continue
+            if char == "\r":
+                self.col = 0
+                index += 1
+                continue
+            width = c.char_width(char)
+            if self.col + width > self.cols:
+                self.wraps += 1
+                self.row += 1
+                self.col = 0
+            if 0 <= self.row < self.rows and self.col < self.cols:
+                self.grid[self.row][self.col] = char
+                if width == 2 and self.col + 1 < self.cols:
+                    self.grid[self.row][self.col + 1] = ""
+            self.col += width
+            index += 1
+        return self
+
+    def text(self):
+        return ["".join(row).rstrip() for row in self.grid]
+
+
+class ScreenWriteTests(unittest.TestCase):
+    """What goes on the wire: no wrap, no scroll, no needless repaints.
+
+    A big-screen panel (HiteVision and friends) shows every whole-screen
+    rewrite as a flicker, and scrolls itself up by a line whenever a row is
+    pushed past the right margin. These tests pin both behaviours down.
+    """
+
+    def setUp(self):
+        import io
+
+        self.io = io
+        c.reset_screen()
+        self.addCleanup(c.reset_screen)
+        size = mock.patch.object(c, "screen_size", lambda: (60, 12))
+        size.start()
+        self.addCleanup(size.stop)
+        self.buffer = io.StringIO()
+        stdout = mock.patch.object(c.sys, "stdout", self.buffer)
+        stdout.start()
+        self.addCleanup(stdout.stop)
+        self.pal = c.Palette(True)
+
+    def paint(self, rows, first=False):
+        self.buffer.seek(0)
+        self.buffer.truncate(0)
+        c._emit(rows, self.pal, first)
+        return self.buffer.getvalue()
+
+    def payloads(self, painted):
+        parts = re.split(r"\x1b\[\d+;1H", painted)
+        return parts[0], parts[1:]
+
+    def test_a_frame_never_wraps_or_scrolls(self):
+        head, rows = self.payloads(self.paint(["x" * 500] * 12, first=True))
+        self.assertEqual(head, "\x1b[H\x1b[2J")
+        self.assertEqual(len(rows), 12)
+        # Every row is clipped to cols - 1 and padded to exactly that width, so
+        # the terminal never has to wrap (wrapping is what scrolls the screen).
+        for row in rows:
+            self.assertEqual(c.visible_width(row), 59)
+        # Absolute addressing only: a stray newline would shift rows on a
+        # terminal that treats LF differently from CRLF.
+        self.assertNotIn("\n", "".join(rows))
+
+    def test_wide_glyphs_are_never_split(self):
+        clipped = c.clip_line("中文中文中文", 5)
+        self.assertEqual(c.visible_width(clipped), 4)
+        self.assertTrue("中文中文".startswith(clipped))
+
+    def test_clipping_keeps_the_colour_codes(self):
+        clipped = c.clip_line("\x1b[38;2;1;2;3m" + "字" * 40, 9)
+        self.assertTrue(clipped.startswith("\x1b[38;2;1;2;3m"))
+        self.assertEqual(c.visible_width(clipped), 8)
+
+    def test_an_unchanged_frame_writes_nothing(self):
+        rows = [f"row {index}" for index in range(12)]
+        self.assertTrue(self.paint(rows, first=True))
+        self.assertEqual(self.paint(rows), "")
+
+    def test_only_the_changed_rows_are_repainted(self):
+        rows = [f"row {index}" for index in range(12)]
+        self.paint(rows, first=True)
+        changed = list(rows)
+        changed[3] = "something else"
+        painted = self.paint(changed)
+        self.assertIn("\x1b[4;1H", painted)
+        self.assertEqual(painted.count(";1H"), 1)
+
+    def test_a_resize_repaints_every_row(self):
+        rows = ["same"] * 12
+        self.paint(rows, first=True)
+        with mock.patch.object(c, "screen_size", lambda: (70, 12)):
+            painted = self.paint(rows)
+        self.assertIn("\x1b[2J", painted)
+        self.assertIn("\x1b[12;1H", painted)
+
+    def test_a_real_frame_replays_exactly(self):
+        # The layout is built for term_size() (60x16 floor) but the panel only
+        # has twelve rows: the extra lines are clipped, never scrolled.
+        frame = c.build_frame(c.State(), self.pal, 60, 16, 0.0)
+        self.assertLessEqual(len(frame), 16)
+        painted = self.paint(frame, first=True)
+        term = FakeTerminal(60, 12).feed(painted)
+        self.assertEqual(term.wraps, 0)
+        expected = [c.ANSI_RE.sub("", line).rstrip() for line in frame][:12]
+        self.assertEqual(term.text(), expected)
+
+    def test_layout_floor_never_reaches_the_wire(self):
+        with mock.patch.object(c, "screen_size", lambda: (30, 9)):
+            self.assertEqual(c.term_size(), (40, 16))
+            _, rows = self.payloads(self.paint(["y" * 100] * 16, first=True))
+        # Only the nine rows the screen really has are written.
+        self.assertEqual(len(rows), 9)
+        for row in rows:
+            self.assertEqual(c.visible_width(row), 29)
+
+
 if __name__ == "__main__":
     unittest.main()

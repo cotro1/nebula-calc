@@ -342,7 +342,7 @@ Type `stock` (also `a股` / `股市`, any case) and press `Enter`:
 - **550W is memory-only**: `save_session()` ignores the MOSS state entirely, and the connection animation, terminal layout and quote picker all have dedicated tests.
 - **NASA is memory-only too**: the access gate, access code, LEO pass, orbit viewport and telemetry never enter the session file; the password flow, grant animation, visual dashboard and English rendering are covered by tests.
 - **The A-share terminal is a pure renderer**: the same state and tick always produce the same frame, quotes are simulated in memory, and nothing touches the network or the session file.
-- **Test coverage**: 124 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages, many terminal sizes and the .deb writer — run on both Linux and Windows in CI.
+- **Test coverage**: 132 tests over parsing, evaluation, formatting, unit conversion, fractions, scientific notation, interaction, plotting, persistence, easter eggs, the AI channel config, both languages, many terminal sizes, the bytes actually written to the terminal (replayed through a tiny VT emulator) and the .deb writer — run on both Linux and Windows in CI.
 
 ## Files
 
@@ -366,6 +366,15 @@ cui-calculator/
 [MIT License](LICENSE) © 2026 cotro1
 
 ## Changelog
+
+### 1.13
+
+- **Fixes the flicker and the shifted picture on big-screen panels** (HiteVision and similar). Every frame used to be "cursor home + rewrite the whole screen", three to six times a second, and relied on the terminal treating a bare LF as CRLF — true in the Windows console, not in an Android/embedded terminal, where LF moves down without returning to column 1. The result was a picture that drifted sideways and scrolled itself upward.
+- Each row is now written at an **absolute cursor position** (`CSI row;1H`), clipped to `cols - 1` cells and finished with `EL`, so the terminal can never auto-wrap — and therefore can never push the frame up by a line.
+- **Only changed rows are repainted.** An idle calculator writes nothing at all; the MOSS spinner or the NASA orbits touch just the rows that really moved, instead of flashing the whole screen.
+- A window smaller than 40×16 is **clipped to its real size** instead of being drawn on a 40×16 canvas that overflows the screen.
+- Dropped the `DECAWM` disable sequence, which some embedded terminals mis-parse.
+- Eight new tests (132 in total), including a tiny VT100 emulator that replays the actual bytes and asserts zero wraps, zero scrolling, an exact line-by-line picture, and no repaint for unchanged rows.
 
 ### 1.12
 

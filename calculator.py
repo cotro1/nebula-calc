@@ -27,14 +27,15 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 
 APP_NAME = "NEBULA CALC"
-VERSION = "1.12"
+VERSION = "1.13"
 
 # --------------------------------------------------------------------------
 # terminal plumbing
 # --------------------------------------------------------------------------
 
 RESET = "\x1b[0m"
-ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+# Any escape sequence the renderer emits: SGR colours and CSI like "\x1b[K".
+ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 # --------------------------------------------------------------------------
@@ -690,12 +691,24 @@ class RawInput:
         return first.decode("latin-1")
 
 
-def term_size() -> tuple[int, int]:
+def screen_size() -> tuple[int, int]:
+    """The real terminal size — never larger than what the screen can show."""
     try:
         size = shutil.get_terminal_size(fallback=(100, 30))
-        return max(40, size.columns), max(16, size.lines)
     except OSError:
         return 100, 30
+    return max(1, size.columns), max(1, size.lines)
+
+
+def term_size() -> tuple[int, int]:
+    """The size the layout is designed for.
+
+    Layouts need room to breathe, so the floor stays at 40x16 even when the
+    window is smaller; ``_emit`` clips whatever does not fit instead of letting
+    the terminal wrap (wrapping is what makes a big screen flicker).
+    """
+    cols, rows = screen_size()
+    return max(40, cols), max(16, rows)
 
 
 # --------------------------------------------------------------------------
@@ -2339,6 +2352,83 @@ def visible_width(text: str) -> int:
     return text_width(ANSI_RE.sub("", text))
 
 
+def clip_line(text: str, limit: int) -> str:
+    """Cut a coloured line to ``limit`` cells without breaking escape codes."""
+    if limit <= 0:
+        return ""
+    if visible_width(text) <= limit:
+        return text
+    out = []
+    used = 0
+    index = 0
+    while index < len(text):
+        match = ANSI_RE.match(text, index)
+        if match:
+            out.append(match.group(0))
+            index = match.end()
+            continue
+        char = text[index]
+        step = char_width(char)
+        if used + step > limit:
+            break
+        out.append(char)
+        used += step
+        index += 1
+    return "".join(out)
+
+
+# Last frame actually written, so unchanged rows are never repainted. A slow
+# renderer (a big-screen panel, an Android terminal, conhost) shows every
+# full-screen rewrite as a flicker, and rewriting rows is what flickers most.
+_SCREEN = {"size": (0, 0), "rows": []}
+
+
+def reset_screen() -> None:
+    """Forget the cached frame, e.g. after something else wrote to the screen."""
+    _SCREEN["size"] = (0, 0)
+    _SCREEN["rows"] = []
+
+
+def _emit(rows: list[str], pal: Palette, first: bool = False) -> None:
+    """Paint a frame without ever letting the terminal scroll or wrap.
+
+    Two things keep embedded terminals stable:
+
+    * every row is clipped to ``cols - 1`` cells and the last cell is erased
+      with ``EL`` instead, so a terminal that wraps eagerly never pushes the
+      screen up by a line;
+    * only rows whose content changed are repainted, addressed with absolute
+      cursor moves — no newlines, so line-ending quirks cannot shift the frame.
+    """
+    cols, height = screen_size()
+    lines = list(rows)[:height]
+    if len(lines) < height:
+        lines.extend([""] * (height - len(lines)))
+    limit = max(1, cols - 1)
+    base = pal.background
+
+    rendered = []
+    for line in lines:
+        line = clip_line(line, limit)
+        pad = limit - visible_width(line)
+        rendered.append(base + line + " " * pad + "\x1b[K" + pal.reset)
+
+    fresh = first or _SCREEN["size"] != (cols, height)
+    chunk = []
+    if fresh:
+        _SCREEN["size"] = (cols, height)
+        _SCREEN["rows"] = [""] * height
+        chunk.append("\x1b[H\x1b[2J")
+    for index, text in enumerate(rendered):
+        if _SCREEN["rows"][index] == text:
+            continue
+        _SCREEN["rows"][index] = text
+        chunk.append(f"\x1b[{index + 1};1H" + text)
+    if chunk:
+        sys.stdout.write("".join(chunk))
+        sys.stdout.flush()
+
+
 def draw(st: State, pal: Palette, first: bool = False) -> None:
     cols, rows = term_size()
     if st.moss:
@@ -2351,21 +2441,17 @@ def draw(st: State, pal: Palette, first: bool = False) -> None:
     while len(lines) < rows:
         lines.append("")
     lines = lines[:rows]
-    base = pal.background
-    rendered = []
-    for row, line in enumerate(lines):
-        if st.moss or st.nasa or st.nasa_login:
-            padding = max(0, cols - visible_width(line))
-            rendered.append(base + line + " " * padding + pal.reset)
-            continue
-        if st.cursed:
-            rendered.append(base + _cursed_line(line, cols, st.curse_tick, pal, row) + pal.reset)
-            continue
-        padding = max(0, cols - visible_width(line))
-        rendered.append(base + line + " " * padding + pal.reset)
-    prefix = "\x1b[2J" if first else "\x1b[H"
-    sys.stdout.write(prefix + "\n".join(rendered))
-    sys.stdout.flush()
+    if st.moss or st.nasa or st.nasa_login:
+        _emit(lines, pal, first)
+        return
+    if st.cursed:
+        _emit(
+            [_cursed_line(line, cols, st.curse_tick, pal, row) for row, line in enumerate(lines)],
+            pal,
+            first,
+        )
+        return
+    _emit(lines, pal, first)
 
 
 def splash(st: State, pal: Palette) -> None:
@@ -3034,18 +3120,11 @@ def render_sigil(
 
 
 def present(lines: list[str], pal: Palette, first: bool = False) -> None:
-    cols, rows = term_size()
+    rows = term_size()[1]
+    lines = list(lines)
     while len(lines) < rows:
         lines.append("")
-    lines = lines[:rows]
-    base = pal.background
-    rendered = []
-    for line in lines:
-        padding = max(0, cols - visible_width(line))
-        rendered.append(base + line + " " * padding + pal.reset)
-    prefix = "\x1b[2J" if first else "\x1b[H"
-    sys.stdout.write(prefix + "\n".join(rendered))
-    sys.stdout.flush()
+    _emit(lines, pal, first)
 
 
 def _pulse(reader, seconds: float) -> bool:
@@ -6702,12 +6781,11 @@ def present_glitch(lines: list[str], pal: Palette, tick: int, first: bool = Fals
     while len(lines) < rows:
         lines.append("")
     lines = lines[:rows]
-    rendered = []
-    for row, line in enumerate(lines):
-        rendered.append(pal.background + _cursed_line(line, cols, tick, pal, row) + pal.reset)
-    prefix = "\x1b[2J" if first else "\x1b[H"
-    sys.stdout.write(prefix + "\n".join(rendered))
-    sys.stdout.flush()
+    _emit(
+        [_cursed_line(line, cols, tick, pal, row) for row, line in enumerate(lines)],
+        pal,
+        first,
+    )
 
 
 def _eye_screen(cols: int, rows: int) -> list[str]:
@@ -7381,7 +7459,10 @@ def run_app(color: bool, persist: bool = True) -> int:
     st = State()
     if persist:
         load_session(st)
-    sys.stdout.write("\x1b]0;NEBULA CALC\x07\x1b[?1049h\x1b[?25l\x1b[?7l")
+    # No DECAWM games: rows are clipped to cols-1 and addressed absolutely,
+    # so the frame can never scroll on an embedded panel.
+    reset_screen()
+    sys.stdout.write("\x1b]0;NEBULA CALC\x07\x1b[?1049h\x1b[?25l")
     sys.stdout.flush()
     try:
         with RawInput() as reader:
@@ -7498,7 +7579,7 @@ def run_app(color: bool, persist: bool = True) -> int:
         disable_mouse()
         if persist:
             save_session(st)
-        sys.stdout.write(RESET + "\x1b]0;NEBULA CALC\x07\x1b[?7h\x1b[?25h\x1b[?1049l")
+        sys.stdout.write(RESET + "\x1b]0;NEBULA CALC\x07\x1b[?25h\x1b[?1049l")
         sys.stdout.flush()
     return 0
 
